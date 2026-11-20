@@ -645,7 +645,17 @@ def simplify_route(trip_text):
 def parse_full_name_fallback(output):
     if not output.get('full_name'):
         return
-    name_text = re.sub(r'\s+(JR|SR|II|III|IV|V)\.?$', '', output['full_name'], flags=re.IGNORECASE).strip()
+    # Drop CVENT/Swoogo registration codes like "[RDN4Z3SFK4B]" (2026-11-20: one became a Last Name)
+    name_text = re.sub(r'\[[^\]]*\]', ' ', output['full_name'])
+    name_text = re.sub(r'\s+(JR|SR|II|III|IV|V)\.?$', '', name_text.strip(), flags=re.IGNORECASE).strip()
+    # "LAST,FIRST [MIDDLE]" (PNR style, comma with or without a space) -> "FIRST [MIDDLE] LAST"
+    if ',' in name_text:
+        last, _, rest = name_text.partition(',')
+        if last.strip() and rest.strip():
+            name_text = rest.strip() + ' ' + last.strip()
+    # ALL-CAPS names -> "Ernest Valverde"
+    if name_text.isupper():
+        name_text = ' '.join(w.capitalize() if not re.search(r"[-']", w) else re.sub(r"[A-Za-z]+", lambda m: m.group(0).capitalize(), w) for w in name_text.split())
     parts = name_text.split()
     if not output.get('first_name') and len(parts) >= 1:
         output['first_name'] = parts[0]
