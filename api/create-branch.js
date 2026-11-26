@@ -468,6 +468,20 @@ async function onboard(amg, inp) {
     }
   }
 
+  // 5) Turn White Label ON automatically (2026-11-26, Vera): the travel-form link only works for a branch whose
+  // "Enable White Label" is on, and nobody remembered to tick it, so links went out dead. Every new branch now
+  // gets it at creation. A failure here never fails onboarding: it is noted and the checkbox/daily check cover it.
+  let whiteLabelEnabled = false;
+  if (branchId) {
+    try {
+      const wl = await setEnableWhiteLabel(amg, branchId, true);
+      whiteLabelEnabled = !!wl.ok;
+      if (!wl.ok) onboardNotes.push('Branch created, but turning on White Label failed: tick "Enable White Label" on the row to retry (the daily link check also retries).');
+    } catch (err) {
+      onboardNotes.push(`Branch created, but turning on White Label threw: ${err.message}`);
+    }
+  }
+
   // White-label travel-form URL (Raymond, 2026-09-17): deterministic from the
   // branch's own GUID — https://app.amgine.ai/travel-form/{branchGuid} — no
   // extra API call needed. Confirmed live on two separate branches. NOTE: the
@@ -477,7 +491,7 @@ async function onboard(amg, inp) {
   // branch does get enabled; it is NOT itself proof white-labeling is live.
   const whiteLabelUrl = `https://app.amgine.ai/travel-form/${branchGuid}`;
 
-  return { ok: true, finalName, branchGuid, branchId, policyGuid, policyGroupGuid, policyLink, whiteLabelUrl,
+  return { ok: true, finalName, branchGuid, branchId, policyGuid, policyGroupGuid, policyLink, whiteLabelUrl, whiteLabelEnabled,
     resolvedPccIds, resolvedQueueIds, ...(onboardNotes.length ? { notes: onboardNotes } : {}) };
 }
 
@@ -494,6 +508,11 @@ function buildWriteCells(colId, inp, r) {
     if (colId('amgine onboarded')) cells.push({ columnId: colId('amgine onboarded'), value: true });
     if (colId('white label url')) cells.push({ columnId: colId('white label url'), value: r.whiteLabelUrl });
     else missing.push('White Label URL');
+    // Written in the same PUT as the status so the white-label checkbox pass (ticked + status empty) never re-runs it.
+    if (r.whiteLabelEnabled) {
+      if (colId('white label status')) cells.push({ columnId: colId('white label status'), value: `✓ White Label Enabled (automatic) — ${r.whiteLabelUrl}` });
+      if (colId('enable white label')) cells.push({ columnId: colId('enable white label'), value: true });
+    }
     // Sabre linkage: PCC + COMPANY profile ID + GROUP profile ID drive the
     // per-booking Corporate BookingProfiles in amgine.js. PCC + a profile = opt
     // the group into profiled travellers, so tick that flag too.
@@ -700,9 +719,135 @@ async function handleGroupWebhook(events, res) {
   return res.status(200).json({ ok: true, processed: results.length, results, whiteLabelProcessed: wlResults.length, whiteLabelResults: wlResults });
 }
 
+// ── Daily white-label link check + self-heal (2026-11-26, Vera) ──────────────
+// Amgine's Nov 19 update left "Enable White Label" OFF on every branch, so each travel-form link on Live Groups
+// answered 404 "Configuration not found or Travel Form not enabled" and nobody knew until a traveller hit it.
+// For every live group with an onboarded branch this asks Amgine's PUBLIC form-config endpoint (no login) whether
+// the link works. If it says "not enabled" it turns White Label back on (same call as the checkbox) and re-checks.
+// The outcome goes in the row's "White Label Status" cell. Skipped: demo/test groups, trips that ended 14+ days ago,
+// and any row whose White Label Status starts with "OFF" (type that to opt a group out on purpose).
+// Dry run unless commit=1. GET /api/create-branch?linkcheck=1[&commit=1]. Runs daily from vercel.json.
+const formConfigUrl = (guid) => `https://app.amgine.ai/publicapi/api/travel-form/config/${guid}`;
+async function probeForm(guid) {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    const r = await fetch(formConfigUrl(guid), { signal: ctl.signal });
+    clearTimeout(timer);
+    if (r.ok) return { state: 'ok' };
+    const body = await r.text().catch(() => '');
+    if (r.status === 404 && /not enabled|not found/i.test(body)) return { state: 'down', status: 404 };
+    return { state: 'unknown', status: r.status };
+  } catch (err) {
+    return { state: 'unknown', error: err.message };
+  }
+}
+
+async function whiteLabelLinkCheck(commit) {
+  const TOKEN = process.env.SMARTSHEET_API_TOKEN;
+  if (!TOKEN) return { ok: false, error: 'no Smartsheet token' };
+  const sheet = await ssRetry(`https://api.smartsheet.com/2.0/sheets/${GROUPS}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  const idByTitle = {};
+  for (const c of sheet.columns) idByTitle[c.title.trim().toLowerCase()] = c.id;
+  const colId = (t) => idByTitle[t.trim().toLowerCase()];
+  const val = (row, t) => { const c = (row.cells || []).find(x => x.columnId === colId(t)); return c ? (c.value ?? c.displayValue ?? '') : ''; };
+  const statusCol = colId('white label status');
+  const day = new Date().toISOString().slice(0, 10);
+  const cutoff = Date.now() - 14 * 86400000;
+
+  const live = [], skipped = [];
+  for (const row of sheet.rows || []) {
+    const guid = norm(val(row, 'amgine branch guid'));
+    if (!guid) continue;
+    const gid = norm(val(row, 'group id'));
+    if (!gid) { skipped.push({ groupId: '(blank)', why: 'row has a branch but no Group ID' }); continue; }
+    if (/demo|test/i.test(gid)) { skipped.push({ groupId: gid, why: 'demo/test' }); continue; }
+    if (/^off\b/i.test(norm(val(row, 'white label status')))) { skipped.push({ groupId: gid, why: 'opted out (status starts with OFF)' }); continue; }
+    const end = Date.parse(norm(val(row, 'travel end date')));
+    if (!Number.isNaN(end) && end < cutoff) { skipped.push({ groupId: gid, why: 'trip ended' }); continue; }
+    live.push({ row, guid, gid, prevStatus: norm(val(row, 'white label status')) });
+  }
+
+  const probes = await Promise.all(live.map(x => probeForm(x.guid)));
+  const report = { ok: true, dryRun: !commit, checked: live.length, working: [], down: [], healed: [], failed: [], unknown: [], skipped };
+  const writes = [];   // [{ id, cells }]
+  const note = (x, value) => { if (statusCol) writes.push({ id: x.row.id, cells: [{ columnId: statusCol, value: String(value).slice(0, 4000) }] }); };
+
+  const downRows = [];
+  live.forEach((x, i) => {
+    const p = probes[i];
+    if (p.state === 'ok') {
+      report.working.push(x.gid);
+      if (/^⚠/.test(x.prevStatus)) note(x, `✓ Link OK ${day}`);   // clear an old warning once it works again
+    } else if (p.state === 'down') {
+      report.down.push(x.gid); downRows.push(x);
+    } else {
+      report.unknown.push({ groupId: x.gid, ...p });             // network blip or an unexpected status: never "heal" on that
+    }
+  });
+
+  if (commit && downRows.length) {
+    const t0 = Date.now(), BUDGET_MS = 42000;   // stop starting new heals after ~42s so the run stays inside the 60s function limit
+    const token = await getToken();
+    if (!token) {
+      report.ok = false; report.error = 'Amgine token failed';
+    } else {
+      const amg = (url, payload, method = 'POST') => fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        ...(method === 'GET' ? {} : { body: JSON.stringify(payload) }),
+      });
+      // One pass over Amgine's branch list (guid -> numeric id) instead of one walk per group.
+      const index = new Map();
+      let page = 1, pages = 1;
+      do {
+        const r = await amg(listBranchesUrl(page), null, 'GET');
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) break;
+        for (const it of (j.items || [])) index.set(norm(it.guid).toLowerCase(), it.id);
+        pages = (j.paging || {}).totalPageCount || 1;
+        page++;
+      } while (page <= pages);
+
+      const deferred = [];
+      for (const x of downRows) {
+        if (Date.now() - t0 > BUDGET_MS) { deferred.push(x); continue; }
+        let why = '';
+        try {
+          const branchId = index.get(x.guid.toLowerCase());
+          if (!branchId) {
+            why = 'could not find the branch in Amgine';
+          } else {
+            const en = await setEnableWhiteLabel(amg, branchId, true);
+            if (!en.ok) why = en.error || 'Amgine rejected the update';
+            else {
+              await sleep(1500);
+              const again = await probeForm(x.guid);
+              if (again.state === 'ok') { report.healed.push(x.gid); note(x, `✓ White Label re-enabled ${day} — https://app.amgine.ai/travel-form/${x.guid}`); continue; }
+              why = 'turned on, but Amgine still says the form is not available';
+            }
+          }
+        } catch (err) { why = err.message; }
+        report.failed.push({ groupId: x.gid, why });
+        note(x, `⚠ ${day}: white-label link is down and automatic re-enable failed (${why})`);
+      }
+      for (const x of deferred) report.unknown.push({ groupId: x.gid, state: 'down', note: 'ran out of time this run, will retry on the next run' });
+    }
+  }
+
+  if (commit && writes.length) {
+    try {
+      await ssRetry(`https://api.smartsheet.com/2.0/sheets/${GROUPS}/rows`, {
+        method: 'PUT', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(writes),
+      });
+    } catch (err) { report.statusWriteFailed = err.message; }
+  }
+  return report;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
@@ -713,6 +858,12 @@ export default async function handler(req, res) {
   if (hookChallenge) {
     res.setHeader('Smartsheet-Hook-Response', hookChallenge);
     return res.status(200).json({ smartsheetHookResponse: hookChallenge });
+  }
+
+  // Daily white-label link check (also callable by hand; dry run unless commit=1).
+  if (req.method === 'GET' && req.query?.linkcheck === '1') {
+    try { return res.status(200).json(await whiteLabelLinkCheck(req.query.commit === '1')); }
+    catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
   }
 
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });

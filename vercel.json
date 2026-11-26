@@ -3,6 +3,10 @@
     {
       "path": "/api/reconcile-groups?commit=1",
       "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/create-branch?linkcheck=1&commit=1",
+      "schedule": "30 13 * * *"
     }
   ],
   "functions": {
