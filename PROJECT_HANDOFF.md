@@ -318,3 +318,11 @@ Portal webportal.magnatech.com > Common Utilities > Custom Email Templates > Iti
 
 ### Range End of Year Celebration site (for Dany, Holiday Dinner & Awards Gala)
 Single page, content in the `CONFIG` block at the top of `index.html`; [TO CONFIRM] = placeholder. Find Your Table is locked until 5:00 PM EST event day (`?unlock=1` previews). Local copy: `range-gala/` in this repo. Preview copy: https://nehmandevelops.github.io/range-gala/ (GitHub repo NehmanDevelops/range-gala, public, noindex). Vercel import was started but stopped at a Vercel email verification code; finish at vercel.com/new, then turn off GitHub Pages. Waiting on: real date, logos, Jeff's message, venue, agenda, menu, award and seating lists.
+
+
+## Session log 2026-11-26 (Nehman): loanDepot group doubling on the LIVE GROUP MASTERSHEET
+
+- **Report (Vera):** `1OEGLOAFEB26DEN` and `1OEGLOAFEB26DEN2` doubling up in live groups again.
+- **Cause (verified from the sheets + cell history):** the intake sheet formula stamped `FEB26` on a Feb 2027 trip; the team corrected the master IDs to `FEB27` by hand (Nov 6 and Nov 24). `api/reconcile-groups.js` matched intake to master by Group ID text only, so it saw the `FEB26` groups as missing and re-added them (it ticked "Synced to Master" on both intake rows at 13:25 UTC Nov 25, one hour before Vera noticed). `dedupeMaster()` could not catch it because the IDs differ.
+- **Fix:** an intake group now also counts as already on the master when a master row has the same Company + Travel Start + Travel End date. Replayed the real sheets through old vs new code with the network mocked: old listed exactly those two IDs as missing, new lists none.
+- **Still open (root cause):** the intake Group ID formula uses the wrong year for trips in the next calendar year, so IDs keep needing a manual rename. Intake also holds two rows for `1OEGLOAFEB26DEN` (created Oct 23 and Nov 6, same dates), a repeat submission of the same group.

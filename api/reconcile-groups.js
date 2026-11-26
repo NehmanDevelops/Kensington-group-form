@@ -702,9 +702,17 @@ export default async function handler(req, res) {
     // Group IDs already on the master
     const masterIds = new Set();
     let lastMasterRowId = null;
+    // Same group, different ID text (2026-11-26, Vera): the intake formula stamped FEB26 on a Feb 2027 trip and the
+    // team corrected the ID to FEB27 on the master by hand, so the intake ID matched nothing and this job re-added
+    // the group every time ("1OEGLOAFEB26DEN" / "...DEN2" doubling up in live groups). A group is therefore ALSO
+    // treated as already on the master when a master row has the same company + start date + end date.
+    const dayKey = v => { const s = norm(v); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''; };
+    const groupKey = (company, start, end) => { const c = norm(company).toLowerCase(), s = dayKey(start), e = dayKey(end); return c && s && e ? `${c}|${s}|${e}` : ''; };
+    const masterKeys = new Set();
     for (const row of master.rows) {
       const gid = norm(cellVal(row, M.groupId));
       if (gid) { masterIds.add(gid.toLowerCase()); lastMasterRowId = row.id; }
+      if (M.startDate && M.endDate) { const k = groupKey(cellVal(row, M.company), cellVal(row, M.startDate), cellVal(row, M.endDate)); if (k) masterKeys.add(k); }
     }
 
     // Master rows mirrored by the form BEFORE the intake formula generated their
@@ -740,6 +748,7 @@ export default async function handler(req, res) {
       if (I.doNotSync) { const v = cellVal(row, I.doNotSync); if (v === true || /^(true|1|yes|y)$/i.test(norm(v))) continue; }
       if (I.synced && cellVal(row, I.synced) === true) continue;   // already synced once: never re-create
       if (masterIds.has(gid.toLowerCase())) { if (I.synced) tickIds.push(row.id); continue; }
+      if (I.startDate && I.endDate) { const k = groupKey(company, cellVal(row, I.startDate), cellVal(row, I.endDate)); if (k && masterKeys.has(k)) { if (I.synced) tickIds.push(row.id); continue; } }   // same company + dates already on the master under a corrected ID
       if (batchSeen.has(gid.toLowerCase())) continue;
       batchSeen.add(gid.toLowerCase());
       gidToIntakeRow.set(gid, row.id);
