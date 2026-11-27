@@ -50,11 +50,6 @@
   .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; }
   .tab { flex:1; min-width:120px; font:inherit; font-size:13px; padding:11px 10px; border:1px solid var(--line); background:var(--paper); color:var(--ink-soft); border-radius:8px; cursor:pointer; }
   .tab.active { background:var(--ink); color:var(--bone); border-color:var(--ink); }
-  .extras { display:grid; grid-template-columns:auto 1fr; gap:8px 10px; align-items:center; margin-bottom:10px; background:var(--paper); border:1px solid var(--line); padding:10px 12px; }
-  .extras label { font-size:12px; color:var(--ink-soft); white-space:nowrap; }
-  .extras input { width:100%; font:inherit; font-size:14px; padding:8px 11px; border:1px solid var(--line); border-radius:6px; background:#fff; }
-  .extras input:focus { outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(118,114,96,.15); }
-  .extras-bad { grid-column:1 / -1; font-size:12px; color:var(--error); }
   .mailwin { background:#fff; border:1px solid #cfcfcf; border-radius:8px; box-shadow:var(--shadow); overflow:hidden; font-family:Aptos, Calibri, 'Segoe UI', Arial, sans-serif; }
   .mailwin-bar { background:#f3f2f1; border-bottom:1px solid #e1dfdd; padding:8px 14px; font-size:12px; color:#605e5c; display:flex; gap:6px; align-items:center; }
   .mailwin-bar i { width:10px; height:10px; border-radius:50%; background:#d2d0ce; display:inline-block; }
@@ -62,6 +57,9 @@
   .mailwin-row { display:flex; gap:12px; padding:6px 0; border-bottom:1px solid #f3f2f1; font-size:13px; color:#201f1e; } .mailwin-row:last-child { border-bottom:none; }
   .mailwin-row b { width:54px; flex:none; font-weight:400; color:#605e5c; } .mailwin-row span { min-width:0; overflow-wrap:anywhere; }
   .viewtog { display:flex; gap:0; margin:0 0 8px; } .viewtog button { font:inherit; font-size:12px; padding:7px 14px; border:1px solid var(--line); background:var(--paper); color:var(--ink-soft); cursor:pointer; } .viewtog button:first-child { border-radius:6px 0 0 6px; } .viewtog button:last-child { border-radius:0 6px 6px 0; border-left:0; } .viewtog button.on { background:var(--ink); color:var(--bone); border-color:var(--ink); }
+  .addrbox { flex:1; min-width:0; font:inherit; font-size:13px; color:#201f1e; border:1px solid #e1dfdd; border-radius:4px; padding:5px 8px; line-height:1.45; resize:none; overflow:hidden; background:#fff; }
+  .addrbox:hover { border-color:var(--gold); } .addrbox:focus { outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(118,114,96,.15); }
+  .addrnote { font-size:12px; padding:0 0 0 66px; color:var(--ink-mute); } .addrnote .bad { color:var(--error); display:block; } .addrnote .minilink { margin-left:0; }
   .mailwin-body.styled { white-space:normal; padding:12px; background:#e9e4d6; }
   .mailwin-body { padding:16px 18px 22px; font-size:13.5px; line-height:1.5; color:#201f1e; white-space:pre-wrap; word-break:break-word; max-height:58vh; overflow:auto; }
   .miss { background:#f6e9b8; color:#7a5b00; border-radius:3px; padding:0 3px; }
@@ -113,12 +111,16 @@
   <aside class="preview" id="previewCol" style="display:none;">
     <div class="pgrip" id="pgrip" title="Drag left or right to make the preview wider or narrower (double-click to reset)"></div>
     <div class="tabs" id="tabs"></div>
-    <div class="extras">
-      <label for="extraTo">Also send to</label><input type="text" id="extraTo" placeholder="Type more email addresses, separated by commas" autocomplete="off" />
-      <label for="extraCc">Also CC</label><input type="text" id="extraCc" placeholder="Type CC addresses, separated by commas" autocomplete="off" />
-      <div class="extras-bad" id="extrasBad"></div>
+    <div class="mailwin" id="mailwin">
+      <div class="mailwin-bar"><i></i><i></i><i></i>&nbsp; New message</div>
+      <div class="mailwin-head">
+        <div class="mailwin-row"><b>To</b><textarea class="addrbox" id="toBox" rows="1" aria-label="To" placeholder="Click here and type email addresses"></textarea></div>
+        <div class="mailwin-row"><b>Cc</b><textarea class="addrbox" id="ccBox" rows="1" aria-label="Cc" placeholder="Click here and type CC addresses"></textarea></div>
+        <div class="addrnote" id="addrNote"></div>
+        <div class="mailwin-row"><b>Subject</b><span id="subjLine"></span></div>
+      </div>
+      <div id="mailBody"></div>
     </div>
-    <div class="mailwin" id="mailwin"></div>
     <div class="blank-list" id="blankList"></div>
     <div class="actions" id="mainRow">
       <button type="button" class="btn" id="styledBtn" title="Copies the email exactly as shown above: paste it into a new Outlook email">Copy email</button>
@@ -275,25 +277,19 @@
   }
 
   // ---------- the three emails + live preview ----------
-  var EXTRAS_KEY = 'golive-extras-v1', extras = {};
-  try { extras = JSON.parse(localStorage.getItem(EXTRAS_KEY) || '{}') || {}; } catch (e) { extras = {}; }
-  function saveExtras() { try { localStorage.setItem(EXTRAS_KEY, JSON.stringify(extras)); } catch (e) {} }
+  // addresses typed straight into the To / Cc lines (kept in this browser until "Start a new account")
+  var TYPED_KEY = 'golive-typed-v1', typed = {};
+  try { typed = JSON.parse(localStorage.getItem(TYPED_KEY) || '{}') || {}; } catch (e) { typed = {}; }
+  function saveTyped() { try { localStorage.setItem(TYPED_KEY, JSON.stringify(typed)); } catch (e) {} }
   function addrList(text) { return String(text || '').split(/[\s,;]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
   var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   function uniq(list) { var seen = {}, out = []; list.forEach(function (a) { var k = a.toLowerCase(); if (!seen[k]) { seen[k] = 1; out.push(a); } }); return out; }
-  function syncExtraInputs() { var x = extras[active] || {}; $('extraTo').value = x.to || ''; $('extraCc').value = x.cc || ''; }
-  function onExtras() {
-    extras[active] = { to: $('extraTo').value, cc: $('extraCc').value }; saveExtras();
-    var bad = addrList($('extraTo').value).concat(addrList($('extraCc').value)).filter(function (a) { return !EMAIL_RE.test(a); });
-    $('extrasBad').textContent = bad.length ? 'Not a valid email address: ' + bad.join(', ') : '';
-    renderPreview();
-  }
   function emailKeys() { return ['internal', 'welcome', 'tm'].filter(function (k) { return cfg.emails[k]; }); }
   function renderTabs() {
     var t = $('tabs'); t.innerHTML = '';
     emailKeys().forEach(function (k) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'tab' + (k === active ? ' active' : ''); b.textContent = cfg.emails[k].label || k;
-      b.addEventListener('click', function () { if (k === active) return; if (editing && !closeEditor(true)) return; active = k; $('banner').className = 'banner'; syncExtraInputs(); renderTabs(); renderPreview(); });
+      b.addEventListener('click', function () { if (k === active) return; if (editing && !closeEditor(true)) return; active = k; $('banner').className = 'banner'; renderTabs(); renderPreview(); });
       t.appendChild(b);
     });
   }
@@ -305,22 +301,32 @@
     return e;
   }
   function previewCfg() { return (editing && editing.dateFormat) ? Object.assign({}, cfg, { dateFormat: editing.dateFormat }) : cfg; }
+  function automatic() { return G.renderEmail(activeEmail(), values, previewCfg()); }
   function current() {
-    var r = G.renderEmail(activeEmail(), values, previewCfg()), x = extras[active] || {};
-    r.to = uniq(r.to.concat(addrList(x.to).filter(function (a) { return EMAIL_RE.test(a); })));
-    r.cc = uniq(r.cc.concat(addrList(x.cc).filter(function (a) { return EMAIL_RE.test(a); })));
+    var r = automatic(), t = typed[active] || {};
+    ['to', 'cc'].forEach(function (k) { if (typeof t[k] === 'string') r[k] = uniq(addrList(t[k]).filter(function (a) { return EMAIL_RE.test(a); })); });
+    if (r.to.length) r.missing = r.missing.filter(function (m) { return !/contact/i.test(m); });
     return r;
   }
+  function fit(box) { box.style.height = 'auto'; box.style.height = (box.scrollHeight + 2) + 'px'; }
   function renderPreview() {
-    var r = current();
-    $('mailwin').innerHTML = '<div class="mailwin-bar"><i></i><i></i><i></i>&nbsp; New message</div><div class="mailwin-head">'
-      + '<div class="mailwin-row"><b>To</b><span>' + (r.to.length ? esc(r.to.join('; ')) : '<span class="miss">[recipients]</span>') + ' <button type="button" class="minilink" id="chgTo">change</button></span></div>'
-      + (r.cc.length ? '<div class="mailwin-row"><b>Cc</b><span>' + esc(r.cc.join('; ')) + '</span></div>' : '')
-      + '<div class="mailwin-row"><b>Subject</b><span>' + hi(r.subject) + '</span></div></div>' + (isPlain() ? '<div class="mailwin-body">' + hi(r.body) + '</div>' : '<div class="mailwin-body styled">' + G.toHtml(r.body) + '</div>');
-    $('chgTo').addEventListener('click', function () { if (!editing) openEditor(); var el = $('edTo'); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); try { el.focus({ preventScroll: true }); } catch (e) {} });
+    var r = current(), auto = automatic(), t = typed[active] || {}, bad = [];
+    ['to', 'cc'].forEach(function (k) {
+      var box = $(k + 'Box'), own = typeof t[k] === 'string';
+      if (document.activeElement !== box) box.value = own ? t[k] : auto[k].join('; ');
+      fit(box);
+      if (own) bad = bad.concat(addrList(t[k]).filter(function (a) { return !EMAIL_RE.test(a); }));
+    });
+    var changed = typeof t.to === 'string' || typeof t.cc === 'string';
+    $('addrNote').innerHTML = (bad.length ? '<span class="bad">Not a valid email address (left out): ' + esc(bad.join(', ')) + '</span>' : '')
+      + (changed ? '<button type="button" class="minilink" id="resetAddr">Undo my changes to the addresses</button>' : '');
+    if (changed) $('resetAddr').addEventListener('click', function () { delete typed[active]; saveTyped(); renderPreview(); });
+    $('subjLine').innerHTML = hi(r.subject);
+    $('mailBody').innerHTML = isPlain() ? '<div class="mailwin-body">' + hi(r.body) + '</div>' : '<div class="mailwin-body styled">' + G.toHtml(r.body) + '</div>';
     setButtons();
     $('blankList').textContent = r.missing.length ? 'Still blank: ' + r.missing.join(', ') : '';
   }
+  function onAddr(e) { var k = e.target.id === 'toBox' ? 'to' : 'cc'; (typed[active] = typed[active] || {})[k] = e.target.value; saveTyped(); renderPreview(); }
 
   // plain emails (internal) look like the finance templates: an ordinary Outlook draft. Designed ones are copy-and-paste.
   function isPlain() { return cfg.emails[active].style === 'plain'; }
@@ -329,8 +335,8 @@
     $('styledBtn').style.display = $('dlBtn').style.display = $('backupLabel').style.display = p ? 'none' : '';
     if (p) $('mainRow').insertBefore(c, $('styledBtn')); else $('backupRow').insertBefore(c, $('copyBtn'));
     c.className = p ? 'btn' : 'btn ghost small'; c.textContent = p ? 'Create email in Outlook' : 'Open plain draft in Outlook';
-    $('howNote').innerHTML = p ? 'Press <b>Create email in Outlook</b>: a draft opens with the recipients, subject and text filled in. Yellow = still to fill in.'
-      : 'This is the email as it will look. Press <b>Copy email</b>, open a new Outlook email, put the subject and recipients in, click the body and press Ctrl+V. Yellow = still to fill in.';
+    $('howNote').innerHTML = p ? 'Press <b>Create email in Outlook</b>: a draft opens with the recipients, subject and text filled in. Click the To or Cc line to type in addresses. Yellow = still to fill in.'
+      : 'This is the email as it will look. Click the To or Cc line to type in addresses. Press <b>Copy email</b>, open a new Outlook email, put the subject and recipients in, click the body and press Ctrl+V. Yellow = still to fill in.';
   }
 
   // ---------- "✎ Edit this email": change the wording right here ----------
@@ -398,7 +404,7 @@
       changeSettings(function (fresh) {
         var em = fresh.emails[ed.key]; em.to = G.toRaw(tidy(ed.to), fresh); em.cc = G.toRaw(tidy(ed.cc), fresh); em.subject = G.toRaw(ed.sub, fresh); em.body = G.toRaw(ed.body, fresh);
         if (ed.dateFormat !== ed.origDate) fresh.dateFormat = ed.dateFormat;
-      }, 'Edited wording: ' + e.label).then(function () { editing = null; $('edHost').innerHTML = ''; $('editBtn').textContent = '✎ Edit this email'; renderForm(); renderTabs(); renderPreview(); banner('✓ Saved for everyone.', false); })
+      }, 'Edited wording: ' + e.label).then(function () { delete typed[ed.key]; saveTyped(); editing = null; $('edHost').innerHTML = ''; $('editBtn').textContent = '✎ Edit this email'; renderForm(); renderTabs(); renderPreview(); banner('✓ Saved for everyone.', false); })
         .catch(function (er) { $('edSave').disabled = false; msg.textContent = 'Could not save: ' + er.message; });
     };
     $('editBtn').textContent = '✎ Close editor'; renderPreview(); $('edTo').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -506,7 +512,7 @@
     ev.preventDefault();
     if (!confirm('Start a new account? This clears everything you have typed on this form.')) return;
     if (editing) closeEditor(false);
-    values = {}; extras = {}; saveExtras(); applyDefaults(); saveDraft(); renderForm(); syncExtraInputs(); $('extrasBad').textContent = ''; renderPreview(); $('banner').className = 'banner'; window.scrollTo({ top: 0, behavior: 'smooth' });
+    values = {}; typed = {}; saveTyped(); applyDefaults(); saveDraft(); renderForm(); renderPreview(); $('banner').className = 'banner'; window.scrollTo({ top: 0, behavior: 'smooth' });
   });
   // Undo goes back to the most recent saved version whose contents really DIFFER from what is live now
   // (the history list can lag a moment, so contents are compared rather than trusting its order).
@@ -547,12 +553,12 @@
     requestAnimationFrame(frame);
   }
 
-  $('extraTo').addEventListener('input', onExtras); $('extraCc').addEventListener('input', onExtras);
+  ['toBox', 'ccBox'].forEach(function (id) { $(id).addEventListener('input', onAddr); $(id).addEventListener('blur', renderPreview); });
 
   // ---------- start ----------
   loadConfig().then(function (c) {
     cfg = c; loadDraft(); applyDefaults();
-    renderForm(); renderTabs(); syncExtraInputs(); $('previewCol').style.display = ''; $('foot').style.display = ''; renderPreview();
+    renderForm(); renderTabs(); $('previewCol').style.display = ''; $('foot').style.display = ''; renderPreview();
   }).catch(function () { $('loading').textContent = 'Could not load the form settings. Please refresh the page.'; });
 })();
 </script>
