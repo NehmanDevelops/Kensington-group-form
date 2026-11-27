@@ -318,15 +318,44 @@
       if (own) bad = bad.concat(addrList(t[k]).filter(function (a) { return !EMAIL_RE.test(a); }));
     });
     var changed = typeof t.to === 'string' || typeof t.cc === 'string';
-    $('addrNote').innerHTML = (bad.length ? '<span class="bad">Not a valid email address (left out): ' + esc(bad.join(', ')) + '</span>' : '')
+    var status = addrStatus[active] || (changed && !isShared(active) ? 'Saved for this account.' : '');
+    $('addrNote').innerHTML = (bad.length ? '<span class="bad">Not a valid email address' + (isShared(active) ? ' (not saved)' : ' (left out)') + ': ' + esc(bad.join(', ')) + '</span>' : '')
+      + (status ? '<span style="margin-right:10px">' + esc(status) + '</span>' : '')
       + (changed ? '<button type="button" class="minilink" id="resetAddr">Undo my changes to the addresses</button>' : '');
-    if (changed) $('resetAddr').addEventListener('click', function () { delete typed[active]; saveTyped(); renderPreview(); });
     $('subjLine').innerHTML = hi(r.subject);
     $('mailBody').innerHTML = isPlain() ? '<div class="mailwin-body">' + hi(r.body) + '</div>' : '<div class="mailwin-body styled">' + G.toHtml(r.body) + '</div>';
     setButtons();
     $('blankList').textContent = r.missing.length ? 'Still blank: ' + r.missing.join(', ') : '';
   }
-  function onAddr(e) { var k = e.target.id === 'toBox' ? 'to' : 'cc'; (typed[active] = typed[active] || {})[k] = e.target.value; saveTyped(); renderPreview(); }
+  function onAddr(e) { var k = e.target.id === 'toBox' ? 'to' : 'cc'; (typed[active] = typed[active] || {})[k] = e.target.value; delete addrStatus[active]; saveTyped(); renderPreview(); }
+
+  // The internal email goes to the same team every time, so what is typed there is saved for EVERYONE.
+  // Client emails (welcome, next steps) stay with this account only: a client's address must never carry to the next client
+  // or into the shared settings.
+  var addrStatus = {}, pending = {};
+  function isShared(key) { return key === 'internal'; }
+  function onAddrDone(e) {
+    var key = active, k = e.target.id === 'toBox' ? 'to' : 'cc';
+    if (!isShared(key) || editing || !typed[key] || typeof typed[key][k] !== 'string') return;
+    var list = uniq(addrList(typed[key][k]));
+    if (list.some(function (a) { return !EMAIL_RE.test(a); })) return;      // the red note explains; nothing is saved
+    if (k === 'to' && !list.length) { addrStatus[key] = 'Not saved: the shared list cannot be empty.'; renderPreview(); return; }
+    // pieces filled in from the form (‹BDM Email›, ‹CSM Email›, ‹CC›) stay automatic; only the typed addresses are stored
+    var autoPieces = String(cfg.emails[key][k] || '').split(/[;,]+/).map(function (x) { return x.trim(); }).filter(function (x) { return x.indexOf('{{') !== -1; });
+    var filled = addrList(autoPieces.map(function (x) { var r = G.render(x, values, cfg); return r.missing.length ? '' : r.text; }).join(' ')).map(function (a) { return a.toLowerCase(); });
+    var fixed = list.filter(function (a) { return filled.indexOf(a.toLowerCase()) === -1; });
+    var next = fixed.concat(autoPieces).join(', ');
+    if (next === cfg.emails[key][k] || pending[key + k] === next) return;
+    pending[key + k] = next; addrStatus[key] = 'Saving…'; renderPreview();
+    changeSettings(function (fresh) { fresh.emails[key][k] = next; }, 'Edited recipients: ' + cfg.emails[key].label + ' ' + k.toUpperCase())
+      .then(function () {
+        // once the shared list matches what was typed, drop the local copy so form fields keep filling in
+        var now = G.renderEmail(cfg.emails[key], values, cfg)[k].map(function (a) { return a.toLowerCase(); }).sort().join();
+        if (typed[key] && now === list.map(function (a) { return a.toLowerCase(); }).sort().join()) { delete typed[key][k]; if (!Object.keys(typed[key]).length) delete typed[key]; saveTyped(); }
+        delete pending[key + k]; addrStatus[key] = '✓ Saved for everyone.'; renderPreview();
+      })
+      .catch(function (er) { delete pending[key + k]; addrStatus[key] ='Could not save for everyone (' + er.message + '). It is kept in this browser; click the line and out again to retry.'; renderPreview(); });
+  }
 
   // plain emails (internal) look like the finance templates: an ordinary Outlook draft. Designed ones are copy-and-paste.
   function isPlain() { return cfg.emails[active].style === 'plain'; }
@@ -553,7 +582,10 @@
     requestAnimationFrame(frame);
   }
 
-  ['toBox', 'ccBox'].forEach(function (id) { $(id).addEventListener('input', onAddr); $(id).addEventListener('blur', renderPreview); });
+  ['toBox', 'ccBox'].forEach(function (id) { $(id).addEventListener('input', onAddr); $(id).addEventListener('blur', function (e) { onAddrDone(e); renderPreview(); }); });
+  // keep focus where it is while "Undo my changes" is pressed, or leaving the box would redraw the button away mid-click
+  $('addrNote').addEventListener('mousedown', function (e) { if (e.target.id === 'resetAddr') e.preventDefault(); });
+  $('addrNote').addEventListener('click', function (e) { if (e.target.id !== 'resetAddr') return; delete typed[active]; delete addrStatus[active]; saveTyped(); if (document.activeElement) document.activeElement.blur(); renderPreview(); });
 
   // ---------- start ----------
   loadConfig().then(function (c) {
