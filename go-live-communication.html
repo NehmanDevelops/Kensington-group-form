@@ -120,18 +120,18 @@
     </div>
     <div class="mailwin" id="mailwin"></div>
     <div class="blank-list" id="blankList"></div>
-    <div class="actions">
+    <div class="actions" id="mainRow">
       <button type="button" class="btn" id="styledBtn" title="Copies the email exactly as shown above: paste it into a new Outlook email">Copy email</button>
       <button type="button" class="btn ghost" id="dlBtn" title="Download the email as a page you can open, then copy into Outlook">Download email</button>
       <button type="button" class="btn ghost" id="editBtn">✎ Edit this email</button>
     </div>
-    <div class="actions" style="margin-top:6px"><span style="font-size:12px;color:var(--ink-mute);align-self:center">Plain-text backup (no design):</span>
+    <div class="actions" id="backupRow" style="margin-top:6px"><span id="backupLabel" style="font-size:12px;color:var(--ink-mute);align-self:center">Plain-text backup (no design):</span>
       <button type="button" class="btn ghost small" id="createBtn">Open plain draft in Outlook</button>
       <button type="button" class="btn ghost small" id="copyBtn">Copy text</button>
     </div>
     <div class="banner" id="banner"></div>
     <div id="edHost"></div>
-    <p class="note">This is the email as it will look. Press <b>Copy email</b>, open a new Outlook email, put the subject and recipients in, click the body and press Ctrl+V. Yellow = still to fill in.</p>
+    <p class="note" id="howNote">This is the email as it will look. Press <b>Copy email</b>, open a new Outlook email, put the subject and recipients in, click the body and press Ctrl+V. Yellow = still to fill in.</p>
   </aside>
 </div>
 
@@ -140,7 +140,7 @@
   <div id="footMsg" style="margin-top:8px"></div>
 </div>
 
-<script src="go-live-engine.js"></script>
+<script src="go-live-engine.js?v=3"></script>
 <script>
 (function () {
   var G = window.GoLive;
@@ -301,7 +301,7 @@
   // while the wording editor is open, the preview shows the unsaved wording
   function activeEmail() {
     var e = cfg.emails[active];
-    if (editing && editing.key === active) return { subject: G.toRaw(editing.sub, cfg), to: e.to, cc: e.cc, body: G.toRaw(editing.body, cfg), attachments: e.attachments, label: e.label, tracker: e.tracker };
+    if (editing && editing.key === active) return { subject: G.toRaw(editing.sub, cfg), to: G.toRaw(editing.to, cfg), cc: G.toRaw(editing.cc, cfg), body: G.toRaw(editing.body, cfg), style: e.style, attachments: e.attachments, label: e.label, tracker: e.tracker };
     return e;
   }
   function previewCfg() { return (editing && editing.dateFormat) ? Object.assign({}, cfg, { dateFormat: editing.dateFormat }) : cfg; }
@@ -314,10 +314,23 @@
   function renderPreview() {
     var r = current();
     $('mailwin').innerHTML = '<div class="mailwin-bar"><i></i><i></i><i></i>&nbsp; New message</div><div class="mailwin-head">'
-      + '<div class="mailwin-row"><b>To</b><span>' + (r.to.length ? esc(r.to.join('; ')) : '<span class="miss">[recipients]</span>') + '</span></div>'
+      + '<div class="mailwin-row"><b>To</b><span>' + (r.to.length ? esc(r.to.join('; ')) : '<span class="miss">[recipients]</span>') + ' <button type="button" class="minilink" id="chgTo">change</button></span></div>'
       + (r.cc.length ? '<div class="mailwin-row"><b>Cc</b><span>' + esc(r.cc.join('; ')) + '</span></div>' : '')
-      + '<div class="mailwin-row"><b>Subject</b><span>' + hi(r.subject) + '</span></div></div><div class="mailwin-body styled">' + G.toHtml(r.body) + '</div>';
+      + '<div class="mailwin-row"><b>Subject</b><span>' + hi(r.subject) + '</span></div></div>' + (isPlain() ? '<div class="mailwin-body">' + hi(r.body) + '</div>' : '<div class="mailwin-body styled">' + G.toHtml(r.body) + '</div>');
+    $('chgTo').addEventListener('click', function () { if (!editing) openEditor(); var el = $('edTo'); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); try { el.focus({ preventScroll: true }); } catch (e) {} });
+    setButtons();
     $('blankList').textContent = r.missing.length ? 'Still blank: ' + r.missing.join(', ') : '';
+  }
+
+  // plain emails (internal) look like the finance templates: an ordinary Outlook draft. Designed ones are copy-and-paste.
+  function isPlain() { return cfg.emails[active].style === 'plain'; }
+  function setButtons() {
+    var p = isPlain(), c = $('createBtn');
+    $('styledBtn').style.display = $('dlBtn').style.display = $('backupLabel').style.display = p ? 'none' : '';
+    if (p) $('mainRow').insertBefore(c, $('styledBtn')); else $('backupRow').insertBefore(c, $('copyBtn'));
+    c.className = p ? 'btn' : 'btn ghost small'; c.textContent = p ? 'Create email in Outlook' : 'Open plain draft in Outlook';
+    $('howNote').innerHTML = p ? 'Press <b>Create email in Outlook</b>: a draft opens with the recipients, subject and text filled in. Yellow = still to fill in.'
+      : 'This is the email as it will look. Press <b>Copy email</b>, open a new Outlook email, put the subject and recipients in, click the body and press Ctrl+V. Yellow = still to fill in.';
   }
 
   // ---------- "✎ Edit this email": change the wording right here ----------
@@ -325,21 +338,27 @@
   function insertAt(ta, text) { var s = ta.selectionStart, e = ta.selectionEnd; ta.value = ta.value.slice(0, s) + text + ta.value.slice(e); ta.focus(); ta.selectionStart = ta.selectionEnd = s + text.length; ta.dispatchEvent(new Event('input')); }
   function closeEditor(askIfChanged) {
     if (!editing) return true;
-    var e = cfg.emails[editing.key], changed = editing.sub !== editing.origSub || editing.body !== editing.origBody || editing.dateFormat !== editing.origDate;
+    var e = cfg.emails[editing.key], changed = editing.sub !== editing.origSub || editing.to !== editing.origTo || editing.cc !== editing.origCc || editing.body !== editing.origBody || editing.dateFormat !== editing.origDate;
     if (askIfChanged && changed && !confirm('Throw away your unsaved wording changes?')) return false;
     editing = null; $('edHost').innerHTML = ''; $('editBtn').textContent = '✎ Edit this email'; renderPreview(); return true;
   }
+  function allEdited() { return [editing.to, editing.cc, editing.sub, editing.body].join('\n'); }
+  function pieces(t) { return String(t || '').split(/[;,\n]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  function tidy(t) { return pieces(t).join(', '); }
+  function badAddresses() { return pieces(editing.to).concat(pieces(editing.cc)).filter(function (a) { return a.indexOf('‹') === -1 && !EMAIL_RE.test(a); }); }
   function openEditor() {
     var e = cfg.emails[active], fr = function (t) { return G.toFriendly(t || '', cfg); };
     var curDate = cfg.dateFormat || G.DEFAULT_DATE_FORMAT, isPreset = DATE_PRESETS.some(function (p) { return p[0] === curDate; });
-    editing = { key: active, sub: fr(e.subject), body: fr(e.body), dateFormat: curDate };
-    editing.origSub = editing.sub; editing.origBody = editing.body; editing.origDate = curDate;
+    editing = { key: active, sub: fr(e.subject), to: fr(e.to), cc: fr(e.cc), body: fr(e.body), dateFormat: curDate };
+    editing.origSub = editing.sub; editing.origTo = editing.to; editing.origCc = editing.cc; editing.origBody = editing.body; editing.origDate = curDate;
     var host = $('edHost');
     host.innerHTML = '<div class="edpanel"><div class="edhint">Write it like a normal email. Pieces like <b>‹Account Name›</b> are filled in from the form: use “Insert a field” to add one. Changes show in the preview above and are shared with everyone once you save.</div>'
+      + '<label class="l">To (who this email is always sent to)</label><div class="edhint">Type, change or delete addresses; separate them with commas. Pieces like <b>‹BDM Email›</b> are filled in from the form.</div><textarea id="edTo" style="min-height:76px"></textarea>'
+      + '<label class="l">Cc</label><input type="text" id="edCc">'
       + '<label class="l">Subject</label><input type="text" id="edSub"><label class="l">Email</label><div class="edtools" id="edTools"></div><textarea id="edBody"></textarea><div id="edWarn"></div>'
       + '<label class="l">How dates are written (all emails)</label><select id="edDate">' + DATE_PRESETS.map(function (p) { return '<option value="' + esc(p[0]) + '">' + esc(p[1]) + '</option>'; }).join('') + (isPreset ? '' : '<option value="' + esc(curDate) + '">Your current style</option>') + '</select>'
       + '<div class="addact" style="margin-top:12px"><button type="button" class="btn small" id="edSave">Save for everyone</button><button type="button" class="btn ghost small" id="edCancel">Cancel</button><span class="addmsg" id="edMsg"></span></div></div>';
-    $('edSub').value = editing.sub; $('edBody').value = editing.body; $('edDate').value = curDate;
+    $('edTo').value = editing.to; $('edCc').value = editing.cc; $('edSub').value = editing.sub; $('edBody').value = editing.body; $('edDate').value = curDate;
     var ta = $('edBody'), tools = $('edTools');
     var fieldSel = document.createElement('select'); fieldSel.innerHTML = '<option value="">Insert a field…</option>' + cfg.sections.map(function (s) { return '<optgroup label="' + esc(s.title) + '">' + s.fields.map(function (f) { return '<option value="' + esc(f.label) + '">' + esc(f.label) + '</option>'; }).join('') + '</optgroup>'; }).join('');
     fieldSel.onchange = function () { if (fieldSel.value) { insertAt(ta, '‹' + fieldSel.value + '›'); fieldSel.value = ''; } };
@@ -359,22 +378,30 @@
       tools.appendChild(cb); tools.appendChild(box);
     }
     var hb = document.createElement('button'); hb.type = 'button'; hb.className = 'btn ghost small'; hb.textContent = 'Heading'; hb.onclick = function () { insertAt(ta, '\n## Heading text\n'); }; tools.appendChild(hb);
-    var warn = function () { var bad = G.unrecognised(editing.sub + '\n' + editing.body, cfg); $('edWarn').innerHTML = bad.length ? '<div class="edwarn">These pieces were not recognised, so they would appear as typed: <b>' + esc(bad.join('  ')) + '</b>. Use “Insert a field”.</div>' : ''; };
+    var warn = function () {
+      var bad = G.unrecognised(allEdited(), cfg), addr = badAddresses();
+      $('edWarn').innerHTML = (bad.length ? '<div class="edwarn">These pieces were not recognised, so they would appear as typed: <b>' + esc(bad.join('  ')) + '</b>. Use “Insert a field”.</div>' : '')
+        + (addr.length ? '<div class="edwarn">Not a valid email address: <b>' + esc(addr.join('  ')) + '</b></div>' : '');
+    };
+    $('edTo').oninput = function (ev) { editing.to = ev.target.value; warn(); renderPreview(); };
+    $('edCc').oninput = function (ev) { editing.cc = ev.target.value; warn(); renderPreview(); };
     $('edSub').oninput = function (ev) { editing.sub = ev.target.value; warn(); renderPreview(); };
     ta.oninput = function (ev) { editing.body = ev.target.value; warn(); renderPreview(); };
     $('edDate').onchange = function (ev) { editing.dateFormat = ev.target.value; renderPreview(); };
     $('edCancel').onclick = function () { closeEditor(true); };
     $('edSave').onclick = function () {
-      var bad = G.unrecognised(editing.sub + '\n' + editing.body, cfg);
+      var addr = badAddresses();
+      if (addr.length) { $('edMsg').textContent = 'Fix these addresses first: ' + addr.join(', '); return; }
+      var bad = G.unrecognised(allEdited(), cfg);
       if (bad.length && !confirm('These pieces were not recognised and would appear as typed:\n\n' + bad.join('  ') + '\n\nSave anyway?')) return;
       var ed = editing, msg = $('edMsg'); $('edSave').disabled = true; msg.textContent = 'Saving…';
       changeSettings(function (fresh) {
-        var em = fresh.emails[ed.key]; em.subject = G.toRaw(ed.sub, fresh); em.body = G.toRaw(ed.body, fresh);
+        var em = fresh.emails[ed.key]; em.to = G.toRaw(tidy(ed.to), fresh); em.cc = G.toRaw(tidy(ed.cc), fresh); em.subject = G.toRaw(ed.sub, fresh); em.body = G.toRaw(ed.body, fresh);
         if (ed.dateFormat !== ed.origDate) fresh.dateFormat = ed.dateFormat;
       }, 'Edited wording: ' + e.label).then(function () { editing = null; $('edHost').innerHTML = ''; $('editBtn').textContent = '✎ Edit this email'; renderForm(); renderTabs(); renderPreview(); banner('✓ Saved for everyone.', false); })
         .catch(function (er) { $('edSave').disabled = false; msg.textContent = 'Could not save: ' + er.message; });
     };
-    $('editBtn').textContent = '✎ Close editor'; renderPreview(); $('edSub').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('editBtn').textContent = '✎ Close editor'; renderPreview(); $('edTo').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   $('editBtn').addEventListener('click', function () { if (editing) closeEditor(true); else openEditor(); });
 
