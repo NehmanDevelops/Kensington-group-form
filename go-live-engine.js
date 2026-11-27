@@ -91,7 +91,7 @@
   }
 
   // Render one template. Returns { text, missing:[labels] }.
-  function render(tpl, values, cfg) {
+  function render(tpl, values, cfg, plain) {
     values = values || {};
     var idx = fieldIndex(cfg), missing = [];
     var s = String(tpl || '').replace(/\r\n/g, '\n');
@@ -129,6 +129,8 @@
 
     // 3) headings and rules, then tidy blank lines
     s = s.split('\n').map(function (line) {
+      if (plain && /^##\s+/.test(line)) return '--- ' + line.replace(/^##\s+/, '').toUpperCase() + ' ---';   // finance-template style
+      if (plain && /^---\s*$/.test(line)) return '';
       if (/^##\s+/.test(line)) return RULE + '\n' + line.replace(/^##\s+/, '').toUpperCase() + '\n' + RULE;
       if (/^---\s*$/.test(line)) return RULE;
       return line.replace(/\s+$/, '');
@@ -139,7 +141,7 @@
 
   // Render a whole email config { subject, to, cc, body } with the given values.
   function renderEmail(emailCfg, values, cfg) {
-    var b = render(emailCfg.body, values, cfg);
+    var b = render(emailCfg.body, values, cfg, emailCfg.style === 'plain');
     var sub = render(emailCfg.subject, values, cfg);
     var to = render(emailCfg.to, values, cfg);
     var cc = render(emailCfg.cc, values, cfg);
@@ -265,12 +267,14 @@
     flush();
     // banner + footer are IMAGES (plum, logo, title baked in): Outlook's dark mode recolours text and background colours, never pictures
     var slug = String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), KNOWN = { 'go-live': 1, 'welcome': 1, 'next-steps': 1 };
-    var bannerUrl = SITE + '/banner-' + (KNOWN[slug] ? slug : 'plain') + '.png';
+    // welcome letter: title only on top, logo in the footer
+    var bannerUrl = SITE + '/banner-' + (slug === 'welcome' ? 'welcome-title' : KNOWN[slug] ? slug : 'plain') + '.png';
+    var footerUrl = SITE + (slug === 'welcome' ? '/banner-footer-logo.png' : '/banner-footer.png');
     return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:none;"><tr><td style="padding:16px 12px 20px 0;">'
       + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:none;border-collapse:separate;border-radius:14px;overflow:hidden;background-color:#fdf9ec;background-image:linear-gradient(#fdf9ec,#fdf9ec);border:1px solid #e4ddcc;color-scheme:light only;supported-color-schemes:light;">'
       + '<tr><td bgcolor="#3a2f3c" style="font-size:0;line-height:0;"><img src="' + bannerUrl + '" width="100%" alt="Kensington Corporate' + (title ? ' | ' + escH(title) : '') + '" style="display:block;width:100%;max-width:100%;height:auto;border:0;"></td></tr>'
       + '<tr><td bgcolor="#fdf9ec" style="background-color:#fdf9ec;background-image:linear-gradient(#fdf9ec,#fdf9ec);padding:36px 56px 14px;">' + out.join('') + '</td></tr>'
-      + '<tr><td bgcolor="#3a2f3c" style="font-size:0;line-height:0;"><img src="' + SITE + '/banner-footer.png" width="100%" alt="Kensington Corporate" style="display:block;width:100%;max-width:100%;height:auto;border:0;"></td></tr></table>'
+      + '<tr><td bgcolor="#3a2f3c" style="font-size:0;line-height:0;"><img src="' + footerUrl + '" width="100%" alt="Kensington Corporate" style="display:block;width:100%;max-width:100%;height:auto;border:0;"></td></tr></table>'
       + '</td></tr></table>';
   }
 
