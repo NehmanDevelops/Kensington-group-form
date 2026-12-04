@@ -1,4 +1,5 @@
-// MICE Group Traveller Intake Form (Excel) -> 2. ENVOY Traveller MasterSheet. ONE WAY (Dany's team, 2026-12-04).
+// MICE Group Traveller Intake Form (Excel) -> 2. ENVOY Traveller MasterSheet (Dany's team, 2026-12-04).
+// Back to the form: only Agent Notes and Amgine Link, returned as `writeBack` for the flow to put in the cells.
 // A Power Automate flow POSTs the workbook itself { file: <base64 .xlsx>, dryRun } to /api/reconcile-groups?mice=1.
 // (Underscore file: not counted as a Vercel function.)
 //
@@ -107,7 +108,10 @@ export function readRow(raw, index, rowNumber) {
   if (empty || example) skip = 'blank or example';
   else if (!vals['Group ID']) skip = 'no Group ID';
   else if (!vals['First Name'] || !vals['Last Name']) skip = 'first and last name are both needed';
-  return { row: rowNumber || index + 1, vals, skip, problems };
+  // what the form currently shows in the two Kensington-owned columns we fill back in
+  const form = {};
+  for (const [k, v] of Object.entries(raw || {})) { if (head(k) === 'agent notes') form.notes = str(v); if (head(k) === 'amgine link') form.link = str(v); }
+  return { row: rowNumber || index + 1, vals, skip, problems, form };
 }
 
 const nameKey = v => [low(v['Group ID']), low(v['First Name']), low(v['Last Name'])].join('|');
@@ -122,7 +126,7 @@ export async function miceSync({ rows, file, dryRun, token }) {
     if (!r.ok) throw new Error(`Smartsheet ${opts.method || 'GET'} ${path.split('?')[0]}: ${j.message || r.status}`);
     return j;
   };
-  const out = { dryRun, rowsReceived: rows.length, created: [], updated: [], unchanged: 0, skipped: [] };
+  const out = { dryRun, rowsReceived: rows.length, created: [], updated: [], unchanged: 0, skipped: [], writeBack: [] };
   const wanted = [];
   rows.map((raw, i) => readRow(raw, i, numbers[i])).forEach(r => {
     if (r.skip === 'blank or example') return;
@@ -164,6 +168,12 @@ export async function miceSync({ rows, file, dryRun, token }) {
     const data = colId[DATA_COL] ? [cell(DATA_COL, JSON.stringify(v))] : [];
     if (hit && !claimed.has(hit.id)) {
       claimed.add(hit.id);
+      // Smartsheet -> form (Vera, 2026-12-04): Agent Notes and Amgine Link. Only non-empty values that differ; the flow's
+      // Office Script re-checks the names on that row before writing, in case the form was sorted in between.
+      const same = (a, b) => str(a).replace(/\r\n/g, '\n') === str(b).replace(/\r\n/g, '\n');
+      const notes = str(hit.v['Agent Notes']), link = str(hit.v['Amgine Link']);
+      const back = { row: w.row, first: v['First Name'], last: v['Last Name'], notes: notes && !same(notes, w.form.notes) ? notes : '', link: link && !same(link, w.form.link) ? link : '' };
+      if (back.notes || back.link) out.writeBack.push(back);
       const changed = Object.keys(v).filter(col => colId[col] && (hit.snap
         ? v[col] !== str(hit.snap[col]) && v[col] !== str(hit.v[col])   // changed in the Excel since last time
         : v[col] && !str(hit.v[col])));                                 // row typed in by hand earlier: only fill its blanks
