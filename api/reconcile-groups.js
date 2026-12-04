@@ -590,8 +590,9 @@ export default async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
     try {
       const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-      if (!Array.isArray(body.rows)) return res.status(400).json({ error: 'rows missing' });
-      return res.status(200).json(await miceSync({ rows: body.rows, dryRun: body.dryRun === true, token: TOKEN }));
+      const file = typeof body.file === 'string' ? body.file : body.file?.$content;      // Power Automate may send { $content-type, $content }
+      if (!file && !Array.isArray(body.rows)) return res.status(400).json({ error: 'file (or rows) missing' });
+      return res.status(200).json(await miceSync({ rows: body.rows, file, dryRun: body.dryRun === true, token: TOKEN }));
     } catch (err) { console.error('mice sync failed:', err.message); return res.status(500).json({ error: err.message }); }
   }
 
