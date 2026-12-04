@@ -55,6 +55,8 @@ const MASTER_TITLES = {
 const LEDGER_SHEET_ID = '';
 let ledgerIdCache = null;
 
+import { miceSync } from './_mice-sync.js';
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -578,6 +580,19 @@ export default async function handler(req, res) {
   }
   if (req.query?.cactus === '1') {
     try { return res.status(200).json(await cactusSync(commit)); } catch (err) { return res.status(500).json({ error: err.message }); }
+  }
+
+  // MICE intake form (Excel) -> Envoy master, one way. Power Automate POSTs the form's rows. See api/_mice-sync.js.
+  if (req.query?.mice === '1') {
+    const key = process.env.MICE_SYNC_KEY;
+    if (!key) return res.status(503).json({ error: 'MICE_SYNC_KEY is not set' });
+    if (req.headers['x-sync-key'] !== key) return res.status(401).json({ error: 'Unauthorized' });
+    if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+    try {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+      if (!Array.isArray(body.rows)) return res.status(400).json({ error: 'rows missing' });
+      return res.status(200).json(await miceSync({ rows: body.rows, dryRun: body.dryRun === true, token: TOKEN }));
+    } catch (err) { console.error('mice sync failed:', err.message); return res.status(500).json({ error: err.message }); }
   }
 
   if (req.query?.arbonne === '1') {
