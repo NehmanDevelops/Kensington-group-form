@@ -1,11 +1,13 @@
 // MICE Group Traveller Intake Form (Excel) -> 2. ENVOY Traveller MasterSheet. ONE WAY (Dany's team, 2026-12-04).
-// A Power Automate flow reads the form's table and POSTs { rows: [...], dryRun } to /api/reconcile-groups?mice=1.
+// A Power Automate flow POSTs the workbook itself { file: <base64 .xlsx>, dryRun } to /api/reconcile-groups?mice=1.
 // (Underscore file: not counted as a Vercel function.)
 //
 // - New traveller -> new row. Edited in the Excel -> only the changed fields are written, so a correction an agent made
 //   in Smartsheet survives until the same field is changed in the Excel again.
 // - "MICE Sync Data" (column added on first live run) remembers what the Excel last said for each row.
 // - Never books anything (Ready to Book untouched), never deletes a row, never creates the example row.
+import { inflateRawSync } from 'node:zlib';
+
 export const ENVOY_SHEET = '8780932377956228';
 const DATA_COL = 'MICE Sync Data';
 const SOURCE = 'MICE Intake Form';
@@ -45,7 +47,50 @@ function toTime(v) {
   return s;
 }
 
-export function readRow(raw, index) {
+// ---- read the .xlsx itself, so the team's workbook needs no Excel table and is never modified ----
+function unzip(buf) {
+  let e = buf.length - 22;
+  while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('That is not an .xlsx file');
+  const count = buf.readUInt16LE(e + 10); let p = buf.readUInt32LE(e + 16); const files = {};
+  for (let i = 0; i < count; i++) {
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nl = buf.readUInt16LE(p + 28), xl = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), lo = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nl);
+    const start = lo + 30 + buf.readUInt16LE(lo + 26) + buf.readUInt16LE(lo + 28);
+    files[name] = () => { const d = buf.subarray(start, start + size); return (method === 0 ? d : inflateRawSync(d)).toString('utf8'); };
+    p += 46 + nl + xl + cl;
+  }
+  return files;
+}
+const unxml = s => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(+n)).replace(/&amp;/g, '&');
+const textOf = xml => unxml([...String(xml).replace(/<rPh[\s\S]*?<\/rPh>/g, '').matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => m[1]).join(''));
+
+// -> { rows: [ {heading: value} ], firstRow: Excel row number of rows[0] }
+export function rowsFromXlsx(buf) {
+  const f = unzip(buf);
+  const shared = f['xl/sharedStrings.xml'] ? [...f['xl/sharedStrings.xml']().matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => textOf(m[1])) : [];
+  const sheets = Object.keys(f).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort();
+  for (const name of sheets) {
+    const grid = [];
+    for (const r of f[name]().matchAll(/<row [^>]*?r="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      const cells = {};
+      for (const c of (r[2] || '').matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const col = (c[1].match(/r="([A-Z]+)\d+"/) || [])[1], type = (c[1].match(/t="(\w+)"/) || [])[1], inner = c[2] || '';
+        const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+        const value = type === 's' ? shared[Number(v)] : type === 'inlineStr' ? textOf(inner) : type === 'e' ? '' : v === undefined ? '' : unxml(v);
+        if (col && value !== '' && value !== undefined) cells[col] = value;
+      }
+      grid.push({ n: Number(r[1]), cells });
+    }
+    const header = grid.find(r => { const t = Object.values(r.cells).map(head); return t.includes('group id') && t.includes('last name'); });
+    if (!header) continue;
+    const rows = grid.filter(r => r.n > header.n).map(r => ({ n: r.n, data: Object.fromEntries(Object.entries(header.cells).map(([col, title]) => [title, r.cells[col] ?? ''])) }));
+    return rows;
+  }
+  throw new Error('Could not find the heading row (GROUP ID, Last Name) in the workbook');
+}
+
+export function readRow(raw, index, rowNumber) {
   const vals = {}, problems = [];
   for (const [k, v] of Object.entries(raw || {})) {
     const col = MAP[head(k)];
@@ -62,13 +107,15 @@ export function readRow(raw, index) {
   if (empty || example) skip = 'blank or example';
   else if (!vals['Group ID']) skip = 'no Group ID';
   else if (!vals['First Name'] || !vals['Last Name']) skip = 'first and last name are both needed';
-  return { row: index + 1, vals, skip, problems };
+  return { row: rowNumber || index + 1, vals, skip, problems };
 }
 
 const nameKey = v => [low(v['Group ID']), low(v['First Name']), low(v['Last Name'])].join('|');
 const mailKey = v => v['Email'] && v['Date of Birth'] ? [low(v['Group ID']), low(v['Email']), v['Date of Birth']].join('|') : '';
 
-export async function miceSync({ rows, dryRun, token }) {
+export async function miceSync({ rows, file, dryRun, token }) {
+  let numbers = [];
+  if (file) { const read = rowsFromXlsx(Buffer.from(file, 'base64')); rows = read.map(r => r.data); numbers = read.map(r => r.n); }
   const ss = async (path, opts = {}) => {
     const r = await fetch(`https://api.smartsheet.com/2.0${path}`, { ...opts, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
     const j = await r.json();
@@ -77,7 +124,7 @@ export async function miceSync({ rows, dryRun, token }) {
   };
   const out = { dryRun, rowsReceived: rows.length, created: [], updated: [], unchanged: 0, skipped: [] };
   const wanted = [];
-  rows.map(readRow).forEach(r => {
+  rows.map((raw, i) => readRow(raw, i, numbers[i])).forEach(r => {
     if (r.skip === 'blank or example') return;
     if (r.skip) return out.skipped.push({ formRow: r.row, why: r.skip });
     if (r.problems.length) out.skipped.push({ formRow: r.row, why: r.problems.join('; ') + ' (rest of the row still synced)' });
