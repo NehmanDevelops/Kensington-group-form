@@ -160,19 +160,33 @@ function parseBookedFromNotes(agentNotes) {
   if (!s) return {};
   const seen = new Set();
   const items = [];
-  const re = /Flight:\s*([^\n$]+?)\s*\$\s*([\d,]+(?:\.\d+)?)\s*USD/g;
+  // Any 3-letter currency (CAD fares were being dropped when this was USD-only).
+  const re = /Flight:\s*([^\n$]+?)\s*\$\s*([\d,]+(?:\.\d+)?)\s*([A-Z]{3})/g;
   let m;
   while ((m = re.exec(s))) {
-    const key = `${m[1].trim()}|${m[2]}`;
+    const key = `${m[1].trim()}|${m[2]}|${m[3]}`;
     if (seen.has(key)) continue; // Amgine's own log repeats the same Items line more than once
     seen.add(key);
-    items.push({ details: m[1].trim(), amount: m[2] });
+    items.push({ details: m[1].trim(), amount: m[2], cur: m[3] });
   }
   if (!items.length) return {};
   return {
     bookedDetails: items.map(i => i.details).join('; '),
-    bookedAmount: items.map(i => `$${i.amount} USD`).join('; '),
+    bookedAmount: items.map(i => `$${i.amount} ${i.cur}`).join('; '),
   };
+}
+
+// PNR on its own — NOT dependent on flight/seat parsing. It used to live only
+// inside parseFlightDetailsFromNotes(), which returns {} unless a seat
+// selection exists, so any booking without one (or with a slightly different
+// notes layout) lost its PNR. Prefers the "PNR: XXXXXX, SuperPNR" form, then
+// any "PNR: XXXXXX" / "Record Locator: XXXXXX" (not the SuperPNR value).
+function parsePnrFromNotes(agentNotes) {
+  const s = norm(agentNotes);
+  if (!s) return '';
+  const m = s.match(/(?<![A-Za-z])PNR:\s*([A-Z0-9]{5,8})\b/)
+    || s.match(/Record\s*Locator:?\s*([A-Z0-9]{5,8})\b/i);
+  return m ? m[1].toUpperCase() : '';
 }
 
 // Airline / Flight Number(s) / Date(s) / Time(s) / PNR, broken into separate
@@ -284,10 +298,22 @@ async function sendOne({ api, amgToken, mrow, M, groups, G, dryRun }) {
     await api(`/sheets/${MASTER}/rows`, { method: 'PUT', body: JSON.stringify([{ id: rowId, cells: [{ columnId: M.id('Amgine Status'), value: String(s).slice(0, 4000) }, ...(M.id('Amgine Status Updated') ? [{ columnId: M.id('Amgine Status Updated'), value: new Date().toISOString() }] : [])] }]) });
   };
 
+  // Swoogo/CVENT registrants: the client wants their PERSONAL email on the
+  // Amgine request / PNR (manager, 2026-12-17). The parser drops it into the
+  // 'Personal Email' column if the sheet has one, else 'Alternate Email'
+  // (cc_email_address). Only used for CVENT/Swoogo-sourced rows, and only when
+  // it looks like an email; otherwise the normal Email column is sent.
+  const looksEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+  const srcIsSwoogo = /cvent|swoogo/i.test(norm(M.val(mrow, 'Source')));
+  const personalEmail = (() => {
+    const p = norm(M.val(mrow, 'Personal Email')) || (srcIsSwoogo ? norm(M.val(mrow, 'Alternate Email')) : '');
+    return looksEmail(p) ? p : '';
+  })();
+
   const t = {
     first: norm(M.val(mrow, 'First Name')), middle: norm(M.val(mrow, 'Middle Name')),
     last: norm(M.val(mrow, 'Last Name')), gender: toGender(M.val(mrow, 'Gender')),
-    dob: toDOB(M.val(mrow, 'Date of Birth')), email: norm(M.val(mrow, 'Email')) || norm(M.val(mrow, 'Email Address')),
+    dob: toDOB(M.val(mrow, 'Date of Birth')), email: personalEmail || norm(M.val(mrow, 'Email')) || norm(M.val(mrow, 'Email Address')),
     // 'Known Traveller Number' column never existed on the sheet — the real
     // column is 'Global Entry Number' (2026-09-15, Vera). Global Entry, TSA
     // PreCheck, and NEXUS are all DHS Trusted Traveler Programs and share the
@@ -738,7 +764,8 @@ export default async function handler(req, res) {
               if (flight.flightDates && M.id('Flight Date(s)')) cells.push({ columnId: M.id('Flight Date(s)'), value: flight.flightDates });
               if (flight.flightTimes && M.id('Flight Time(s)')) cells.push({ columnId: M.id('Flight Time(s)'), value: flight.flightTimes });
               if (flight.bookingInfo && M.id('Amgine Booking Info')) cells.push({ columnId: M.id('Amgine Booking Info'), value: flight.bookingInfo.slice(0, 4000) });
-              if (flight.pnr && M.id('PNR')) cells.push({ columnId: M.id('PNR'), value: flight.pnr });
+              const wlPnr = flight.pnr || parsePnrFromNotes(wl?.itinerary?.agentNotes);
+              if (wlPnr && M.id('PNR')) cells.push({ columnId: M.id('PNR'), value: wlPnr });
               if (cells.length) {
                 const created = await api(`/sheets/${MASTER}/rows`, { method: 'POST', body: JSON.stringify([{ toBottom: true, cells }]) });
                 const cj = await created.json().catch(() => ({}));
@@ -783,6 +810,7 @@ export default async function handler(req, res) {
             const full = await r.json().catch(() => null);
             booked = parseBookedFromNotes(full?.itinerary?.agentNotes);
             flight = parseFlightDetailsFromNotes(full?.itinerary?.agentNotes);
+            if (!flight.pnr) flight.pnr = parsePnrFromNotes(full?.itinerary?.agentNotes);
           }
         } catch (bErr) {
           console.log('Booked-details GetRequest failed:', bErr.message);
