@@ -697,7 +697,7 @@ export default async function handler(req, res) {
       const M = indexSheet(master);
       const dry = body.dryRun !== false;
       const limit = Math.min(Number(body.limit) || 25, 60);
-      const todo = (master.rows || []).filter(r => norm(M.val(r, 'Amgine Itinerary ID')) && (isTrue(body.force) || !norm(M.val(r, 'PNR')))).slice(0, limit);
+      const todo = (master.rows || []).filter(r => norm(M.val(r, 'Amgine Itinerary ID')) && (isTrue(body.force) || !norm(M.val(r, 'PNR')))).slice(Number(body.offset) || 0, (Number(body.offset) || 0) + limit);
       let auth = await getAmgineToken('basic');
       if (!auth.ok) auth = await getAmgineToken('post');
       if (!auth.ok) return res.status(200).json({ ok: false, error: 'Amgine token failed' });
