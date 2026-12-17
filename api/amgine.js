@@ -686,6 +686,58 @@ export default async function handler(req, res) {
 
 
 
+  // ── BACKFILL: { __backfillPnr: true[, dryRun:false][, limit:25][, force:true] } ──
+  // Re-reads Amgine's agentNotes for master rows that have an itinerary id but
+  // an empty PNR and fills PNR (+ Booked Details/Amount + flight columns where
+  // blank). DRY RUN unless dryRun:false is passed explicitly. Rows whose notes
+  // have no PNR yet are reported (with a notes snippet) and left untouched.
+  if (isTrue(body.__backfillPnr)) {
+    try {
+      const master = await (await api(`/sheets/${MASTER}`)).json();
+      const M = indexSheet(master);
+      const dry = body.dryRun !== false;
+      const limit = Math.min(Number(body.limit) || 25, 60);
+      const todo = (master.rows || []).filter(r => norm(M.val(r, 'Amgine Itinerary ID')) && (isTrue(body.force) || !norm(M.val(r, 'PNR')))).slice(0, limit);
+      let auth = await getAmgineToken('basic');
+      if (!auth.ok) auth = await getAmgineToken('post');
+      if (!auth.ok) return res.status(200).json({ ok: false, error: 'Amgine token failed' });
+      const out = { ok: true, dryRun: dry, candidates: todo.length, filled: 0, noPnrInNotes: 0, errors: 0, filledRows: [], unparsed: [] };
+      for (let i = 0; i < todo.length; i += 5) {
+        await Promise.all(todo.slice(i, i + 5).map(async (row) => {
+          const itinId = norm(M.val(row, 'Amgine Itinerary ID'));
+          try {
+            const r = await fetch(`https://app.amgine.ai/publicapi/api/AgentApp/requests/${AMGINE_WORKSPACE_GUID}/${itinId}`, { headers: { Authorization: `Bearer ${auth.token}` } });
+            const full = await r.json().catch(() => null);
+            const notes = full?.itinerary?.agentNotes;
+            const flight = parseFlightDetailsFromNotes(notes);
+            const booked = parseBookedFromNotes(notes);
+            const pnr = parsePnrFromNotes(notes);
+            if (!pnr) {
+              out.noPnrInNotes++;
+              if (out.unparsed.length < 6) out.unparsed.push({ rowId: row.id, itinId, status: norm(M.val(row, 'Amgine Status')), notesLen: norm(notes).length, snippet: norm(notes).slice(0, 220) });
+              return;
+            }
+            const cells = [{ columnId: M.id('PNR'), value: pnr }];
+            const blank = (t) => M.id(t) && !norm(M.val(row, t));
+            if (booked.bookedDetails && blank('Booked Details')) cells.push({ columnId: M.id('Booked Details'), value: booked.bookedDetails.slice(0, 4000) });
+            if (booked.bookedAmount && blank('Booked Amount')) cells.push({ columnId: M.id('Booked Amount'), value: booked.bookedAmount.slice(0, 4000) });
+            if (flight.airline && blank('Airline')) cells.push({ columnId: M.id('Airline'), value: flight.airline });
+            if (flight.flightNumbers && blank('Flight Number(s)')) cells.push({ columnId: M.id('Flight Number(s)'), value: flight.flightNumbers });
+            if (flight.flightDates && blank('Flight Date(s)')) cells.push({ columnId: M.id('Flight Date(s)'), value: flight.flightDates });
+            if (flight.flightTimes && blank('Flight Time(s)')) cells.push({ columnId: M.id('Flight Time(s)'), value: flight.flightTimes });
+            if (flight.bookingInfo && blank('Amgine Booking Info')) cells.push({ columnId: M.id('Amgine Booking Info'), value: flight.bookingInfo.slice(0, 4000) });
+            if (!dry) await api(`/sheets/${MASTER}/rows`, { method: 'PUT', body: JSON.stringify([{ id: row.id, cells }]) });
+            out.filled++;
+            if (out.filledRows.length < 10) out.filledRows.push({ rowId: row.id, itinId, pnr, cols: cells.length });
+          } catch (e) { out.errors++; }
+        }));
+      }
+      return res.status(200).json(out);
+    } catch (err) {
+      return res.status(200).json({ ok: false, error: err.message });
+    }
+  }
+
   // ── SMARTSHEET webhook: verification challenge ──────────────────────────
   // When the webhook is enabled, Smartsheet POSTs a challenge header; echo it.
   const hookChallenge = req.headers['smartsheet-hook-challenge'];
