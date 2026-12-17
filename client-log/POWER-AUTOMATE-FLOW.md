@@ -1,3 +1,5 @@
+> **Out of date for the live setup.** The flows now in use are described in ../HANDOFF-2026-12-09.md (section "Task tracker automation"): the MEC ROADMAP flow, and one library-wide flow that reads the file from the trigger. This page is the original Monster design.
+
 # Client log: stamp dates + email ONLY the CSM when the client edits (Power Automate)
 
 One flow per client file (start with Monster). It does three things:

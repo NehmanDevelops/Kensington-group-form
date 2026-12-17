@@ -984,3 +984,8 @@ Also confirmed our own existing "Amgine Note" column (populated from the webhook
 - **Tested** against a copy of the real master with Amgine/Smartsheet faked: dry run writes nothing; commit heals the 9 live groups, skips the demo group and the blank-id row; a second run does nothing.
 
 **Still to ask Amgine (Raymond):** did the Nov 19 release reset "Enable White Label"? The daily check now catches a repeat within a day.
+
+## 2026-12-17 — PNR write-back fix, backfill, Swoogo personal email
+- **Bug:** PNR was only parsed inside `parseFlightDetailsFromNotes()`, which returns `{}` without a seat-selection line, so many booked rows never got a PNR (177 of 314 booked-type rows were empty). Now `parsePnrFromNotes()` reads it independently (webhook + White Label paths). `parseBookedFromNotes()` also accepts any currency (CAD), not just USD.
+- **Backfill:** `POST /api/amgine {"__backfillPnr":true}` is a dry run by default. `dryRun:false` writes, `limit` (max 60), `offset` pages past rows with no PNR yet, `force:true` re-reads rows that already have one. It only fills blank cells. Run 2026-12-17: 168 PNRs filled. Remaining empty rows are mostly not booked yet; a few have no PNR in agentNotes at all (TTL timeout / GDS profile error).
+- **Swoogo personal email:** for rows with Source CVENT/Swoogo, a `Personal Email` column (if one is ever added) or else `Alternate Email` (parser `cc_email_address`; aliases now include Personal/Home/Private Email) is sent to Amgine as the traveller Email AND `PE Emails`. Other sources unchanged. Per §38, PE Emails reaching the Sabre PNR is still Amgine-side and unconfirmed. Arbonne-source rows are NOT covered.
