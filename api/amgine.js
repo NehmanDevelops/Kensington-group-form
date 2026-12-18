@@ -235,15 +235,29 @@ function parseFlightDetailsFromNotes(agentNotes) {
   while ((m = seatRe.exec(s))) bookedKeys.add(`${m[1]}${m[2]}`);
 
   let chosen = [];
+  let approx = false;
   if (bookedKeys.size) chosen = options.filter(o => bookedKeys.has(`${o.airline}${o.flightNum}`));
   if (!chosen.length) {
-    const fares = new Set();
-    const fre = /Flight:\s*[^\n$]+?\s*\$\s*([\d,]+(?:\.\d+)?)\s*[A-Z]{3}/g;
-    while ((m = fre.exec(s))) fares.add(m[1].replace(/,/g, ''));
-    chosen = options.filter(o => o.fare && fares.has(o.fare)); // >1 option only if several share the price
+    // distinct ticketed fare lines (Amgine repeats the same Items line; per-direction pricing gives 2 different ones)
+    const items = new Map();
+    const fre = /Flight:\s*([^\n$]+?)\s*\$\s*([\d,]+(?:\.\d+)?)\s*[A-Z]{3}/g;
+    while ((m = fre.exec(s))) items.set(`${m[1].trim()}|${m[2]}`, Number(m[2].replace(/,/g, '')));
+    const fares = [...items.values()];
+    const total = fares.reduce((x, y) => x + y, 0);
+    const eq = (x, y) => Math.abs(x - y) < 0.015;
+    const optFare = o => Number(o.fare);
+    // 1) an option priced exactly like one ticketed line, 2) exactly the sum of them
+    chosen = options.filter(o => o.fare && fares.some(f => eq(f, optFare(o))));
+    if (!chosen.length && fares.length > 1) chosen = options.filter(o => o.fare && eq(total, optFare(o)));
+    // 3) fare drifted between quote and ticketing: closest option within 15%, flagged for Vera to confirm
+    if (!chosen.length && total > 0) {
+      const priced = options.filter(o => o.fare);
+      const best = Math.min(...priced.map(o => Math.abs(optFare(o) - total)));
+      if (priced.length && best / total <= 0.15) { chosen = priced.filter(o => Math.abs(Math.abs(optFare(o) - total) - best) < 0.015); approx = true; }
+    }
   }
   if (!chosen.length) return {};
-  const ambiguous = new Set(chosen.map(o => o.opt)).size > 1;
+  const ambiguous = approx || new Set(chosen.map(o => o.opt)).size > 1;
 
   const seen = new Set();
   const matched = [];
@@ -261,7 +275,7 @@ function parseFlightDetailsFromNotes(agentNotes) {
   const pnrMatch = s.match(/PNR:\s*([A-Z0-9]+),\s*SuperPNR/);
   const info = matched.map(o => `${ambiguous ? `[Opt ${o.opt}] ` : ''}${o.airline}${o.flightNum} ${o.date.slice(0, 5)} ${city(o.from)} - ${city(o.to)} ${to12h(o.depTime)}-${to12h(o.arrTime)}`).join(' | ');
   return {
-    bookingInfo: ambiguous ? `(same price as another option - confirm) ${info}` : info,
+    bookingInfo: ambiguous ? `(${approx ? 'closest fare match' : 'same price as another option'} - confirm) ${info}` : info,
     airline: [...new Set(matched.map(o => o.airline))].join(', '),
     flightNumbers: matched.map(o => `${o.airline}${o.flightNum}`).join(', '),
     flightDates: matched.map(o => o.date).join(', '),
