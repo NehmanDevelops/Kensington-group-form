@@ -686,6 +686,15 @@ export default async function handler(req, res) {
 
 
 
+  // READ-ONLY debug: { __notes: '<itineraryId>' } → raw agentNotes for that itinerary.
+  if (norm(body.__notes)) {
+    let auth = await getAmgineToken('basic'); if (!auth.ok) auth = await getAmgineToken('post');
+    if (!auth.ok) return res.status(200).json({ ok: false, error: 'Amgine token failed' });
+    const r = await fetch(`https://app.amgine.ai/publicapi/api/AgentApp/requests/${AMGINE_WORKSPACE_GUID}/${norm(body.__notes)}`, { headers: { Authorization: `Bearer ${auth.token}` } });
+    const full = await r.json().catch(() => null);
+    return res.status(200).json({ ok: true, notes: norm(full?.itinerary?.agentNotes) });
+  }
+
   // ── BACKFILL: { __backfillPnr: true[, dryRun:false][, limit:25][, force:true] } ──
   // Re-reads Amgine's agentNotes for master rows that have an itinerary id but
   // an empty PNR and fills PNR (+ Booked Details/Amount + flight columns where
