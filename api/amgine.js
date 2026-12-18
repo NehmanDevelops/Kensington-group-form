@@ -209,37 +209,59 @@ function parsePnrFromNotes(agentNotes) {
 function parseFlightDetailsFromNotes(agentNotes) {
   const s = norm(agentNotes);
   if (!s) return {};
-  const optionRe = /([A-Z]{2})\s+(\d+)\s+\S\s+\S{3}\s+(\d{2}[A-Z]{3}\d{2})\s+(.+?)\s+to\s+(.+?)\s{2,}(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})/g;
+  const optionRe = /([A-Z0-9]{2})\s+(\d+)\s+\S\s+\S{3}\s+(\d{2}[A-Z]{3}\d{2})\s+(.+?)\s+to\s+(.+?)\s{2,}(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})/g;
+  // Split into the presented options (each ends with its own "Total Fare").
+  // 2026-12-18 (Vera: "how come only some are bringing back flight info" —
+  // travellers were allowed to shop, and e.g. Southwest has NO seat selection,
+  // so the old seat-only cross-reference matched nothing and left every flight
+  // column blank): the chosen option is now found by
+  //   1. seat-selection flight numbers (ground truth when present), else
+  //   2. the option whose Total Fare equals the fare actually ticketed on the
+  //      "---Items: ... Flight: X $N USD" line.
+  const blocks = s.split(/\n\s*Option\s+\d+\s*\n/).slice(1);
   const options = [];
-  let m;
-  while ((m = optionRe.exec(s))) {
-    options.push({ airline: m[1], flightNum: m[2], date: m[3], from: m[4].trim(), to: m[5].trim(), depTime: m[6], arrTime: m[7] });
-  }
+  blocks.forEach((blk, bi) => {
+    const fare = (blk.match(/Total Fare\s+\$\s*([\d,]+(?:\.\d+)?)/) || [])[1];
+    let mm; optionRe.lastIndex = 0;
+    while ((mm = optionRe.exec(blk))) {
+      options.push({ opt: bi + 1, fare: fare ? fare.replace(/,/g, '') : '', airline: mm[1], flightNum: mm[2], date: mm[3], from: mm[4].trim(), to: mm[5].trim(), depTime: mm[6], arrTime: mm[7] });
+    }
+  });
   if (!options.length) return {};
 
-  const seatRe = /Seat\s+\S+\s+on\s+([A-Z]{2})(\d+)\s+[A-Z]{3}-[A-Z]{3}/g;
+  const seatRe = /Seat\s+\S+\s+on\s+([A-Z0-9]{2})(\d+)\s+[A-Z]{3}-[A-Z]{3}/g;
   const bookedKeys = new Set();
+  let m;
   while ((m = seatRe.exec(s))) bookedKeys.add(`${m[1]}${m[2]}`);
-  if (!bookedKeys.size) return {}; // nothing to cross-reference against — don't guess
+
+  let chosen = [];
+  if (bookedKeys.size) chosen = options.filter(o => bookedKeys.has(`${o.airline}${o.flightNum}`));
+  if (!chosen.length) {
+    const fares = new Set();
+    const fre = /Flight:\s*[^\n$]+?\s*\$\s*([\d,]+(?:\.\d+)?)\s*[A-Z]{3}/g;
+    while ((m = fre.exec(s))) fares.add(m[1].replace(/,/g, ''));
+    chosen = options.filter(o => o.fare && fares.has(o.fare)); // >1 option only if several share the price
+  }
+  if (!chosen.length) return {};
+  const ambiguous = new Set(chosen.map(o => o.opt)).size > 1;
 
   const seen = new Set();
   const matched = [];
-  for (const o of options) {
-    const key = `${o.airline}${o.flightNum}`;
-    if (!bookedKeys.has(key) || seen.has(key)) continue;
+  for (const o of chosen) {
+    const key = `${o.opt}:${o.airline}${o.flightNum}:${o.date}`;
+    if (seen.has(key)) continue;
     seen.add(key);
     matched.push(o);
   }
-  if (!matched.length) return {};
 
   // One-line summary of every booked flight for a single "Amgine Booking Info"
   // column (Vera, 2026-10-27 — the separate columns made the sheet too wide).
-  // e.g. "AC104 15JAN TORONTO - MONTREAL 2:30PM-3:30PM | AC881 15JAN MONTREAL - HALIFAX 4:15PM-5:15PM"
   const to12h = t => { const [h, mi] = t.split(':').map(Number); return `${h % 12 || 12}:${String(mi).padStart(2, '0')}${h < 12 ? 'AM' : 'PM'}`; };
   const city = x => x.split('/')[0].trim().toUpperCase();
   const pnrMatch = s.match(/PNR:\s*([A-Z0-9]+),\s*SuperPNR/);
+  const info = matched.map(o => `${ambiguous ? `[Opt ${o.opt}] ` : ''}${o.airline}${o.flightNum} ${o.date.slice(0, 5)} ${city(o.from)} - ${city(o.to)} ${to12h(o.depTime)}-${to12h(o.arrTime)}`).join(' | ');
   return {
-    bookingInfo: matched.map(o => `${o.airline}${o.flightNum} ${o.date.slice(0, 5)} ${city(o.from)} - ${city(o.to)} ${to12h(o.depTime)}-${to12h(o.arrTime)}`).join(' | '),
+    bookingInfo: ambiguous ? `(same price as another option - confirm) ${info}` : info,
     airline: [...new Set(matched.map(o => o.airline))].join(', '),
     flightNumbers: matched.map(o => `${o.airline}${o.flightNum}`).join(', '),
     flightDates: matched.map(o => o.date).join(', '),
@@ -706,7 +728,7 @@ export default async function handler(req, res) {
       const M = indexSheet(master);
       const dry = body.dryRun !== false;
       const limit = Math.min(Number(body.limit) || 25, 60);
-      const todo = (master.rows || []).filter(r => norm(M.val(r, 'Amgine Itinerary ID')) && (isTrue(body.force) || !norm(M.val(r, 'PNR')))).slice(Number(body.offset) || 0, (Number(body.offset) || 0) + limit);
+      const todo = (master.rows || []).filter(r => norm(M.val(r, 'Amgine Itinerary ID')) && (!norm(M.val(r, 'PNR')) || (isTrue(body.force) && !norm(M.val(r, 'Flight Number(s)'))))).slice(Number(body.offset) || 0, (Number(body.offset) || 0) + limit);
       let auth = await getAmgineToken('basic');
       if (!auth.ok) auth = await getAmgineToken('post');
       if (!auth.ok) return res.status(200).json({ ok: false, error: 'Amgine token failed' });
