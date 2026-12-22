@@ -728,7 +728,7 @@ export default async function handler(req, res) {
     if (!auth.ok) return res.status(200).json({ ok: false, error: 'Amgine token failed' });
     const r = await fetch(`https://app.amgine.ai/publicapi/api/AgentApp/requests/${AMGINE_WORKSPACE_GUID}/${norm(body.__notes)}`, { headers: { Authorization: `Bearer ${auth.token}` } });
     const full = await r.json().catch(() => null);
-    return res.status(200).json({ ok: true, notes: norm(full?.itinerary?.agentNotes) });
+    return res.status(200).json({ ok: true, notes: norm(full?.itinerary?.agentNotes), user: full?.itineraryIntent?.userNodes?.[0]?.user || null, travellerKeys: full ? Object.keys(full).filter(k => /travel|guest|user|profile/i.test(k)) : [] });
   }
 
   // ── BACKFILL: { __backfillPnr: true[, dryRun:false][, limit:25][, force:true] } ──
