@@ -466,8 +466,11 @@
     var r = current();
     if (r.missing.length && !confirm('These are still blank and will show as [placeholders] in the email:\n\n' + r.missing.join('\n') + '\n\nCreate the email anyway?')) return;
     if (!r.to.length && !confirm('There are no recipients yet (check the contacts and their "Travel Manager" role). Create the email anyway?')) return;
-    var url = 'mailto:' + encodeURIComponent(r.to.join(',')) + '?subject=' + encodeURIComponent(r.subject)
-      + (r.cc.length ? '&cc=' + encodeURIComponent(r.cc.join(',')) : '') + '&body=' + encodeURIComponent(r.body);
+    // Outlook needs the addresses separated by a plain comma and a plain @ in the link. encodeURIComponent on the whole list turned
+    // them into %2C / %40, so Outlook read the list as ONE address and the To box stayed blank or broken. Encode each address, join with ",".
+    var addrList = function (a) { return a.map(function (x) { return encodeURIComponent(x).replace(/%40/g, '@'); }).join(','); };
+    var url = 'mailto:' + addrList(r.to) + '?subject=' + encodeURIComponent(r.subject)
+      + (r.cc.length ? '&cc=' + addrList(r.cc) : '') + '&body=' + encodeURIComponent(r.body);
     var em = cfg.emails[active];
     if (em.tracker) logTracker(em.tracker);
     var attach = G.render(em.attachments || '', values, cfg).text;
