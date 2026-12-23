@@ -19,7 +19,9 @@ const LD = 2203845670424452;
 const PREFIX = '1OEGLOA';
 const EXCLUDE_GROUPS = new Set(['1OEGLOAFEB26DEN2']); // old wrong-year id, Vera named only the FEB27 groups
 const LINKED = ['Client Notes', 'Approved', 'Date Approved']; // LD -> master, never written by this script
-const SKIP = new Set(['Row ID', ...LINKED]);
+// Needs Review is ticked on the Loan Depot sheet itself (it triggers the approval email), so it is never copied from the master.
+const LD_OWNED = ['Needs Review'];
+const SKIP = new Set(['Row ID', ...LINKED, ...LD_OWNED]);
 
 if (!TOKEN) { console.error('SMARTSHEET_API_TOKEN is not set'); process.exit(1); }
 
