@@ -316,7 +316,7 @@
     "internal": {
       "label": "Internal communication",
       "subject": "Go-Live Internal Communication — {{accountName}} | Go-Live {{date:goLiveDate}}",
-      "to": "michael.beaucage@kensingtoncorporate.com, patricia.alzate@traveledge.com, corporate.reporting@traveledge.com, {{bdmEmail}}, {{csmEmail}}",
+      "to": "michael.beaucage@kensingtoncorporate.com, patricia.alzate@traveledge.com, corporate.reporting@traveledge.com, Kensington.TMC@kensingtoncorporate.com, {{bdmEmail}}, {{csmEmail}}",
       "cc": "{{cc}}",
       "attachments": "",
       "tracker": "Internal",

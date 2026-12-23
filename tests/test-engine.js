@@ -53,7 +53,7 @@ const tNoLink = G.renderEmail(cfg.emails.tm, Object.assign({}, pfah, { selfRegLi
 ok('TM missing link flagged (the [INSERT LINK] problem)', tNoLink.missing.indexOf('Self-Registration Link') !== -1);
 
 ok('internal subject has go-live date', i.subject === 'Go-Live Internal Communication — Partners for Affordable Housing | Go-Live Tuesday, October 6th, 2026', i.subject);
-ok('internal recipients', i.to.indexOf('tammy@kensingtoncorporate.com') !== -1 && i.to.length === 6, JSON.stringify(i.to));
+ok('internal recipients', ['michael.beaucage@kensingtoncorporate.com', 'patricia.alzate@traveledge.com', 'corporate.reporting@traveledge.com', 'Kensington.TMC@kensingtoncorporate.com'].every(function (a) { return i.to.indexOf(a) !== -1; }), JSON.stringify(i.to));
 ok('internal values', /Contracted Value: \$80k USD/.test(i.body) && /Full or Partial Launch: Full\n/.test(i.body) && /Contract Expiration Date: Sunday, July 30th, 2028/.test(i.body));
 ok('internal date text', /Go-Live: Tuesday, October 6th, 2026/.test(i.body) && /OBT Admin Training: Thursday, September 24th, 2026/.test(i.body));
 ok('internal partial launch details', /Full or Partial Launch: Partial\. Go-Live will launch/.test(G.renderEmail(cfg.emails.internal, pbrands, cfg).body));
