@@ -344,5 +344,5 @@ Single page, content in the `CONFIG` block at the top of `index.html`; [TO CONFI
 ## Session log 2026-12-30 (Nehman): Loan Depot Needs Review and approval emails
 - Needs Review is now ticked on the Traveller master only; the Loan Depot sheet's cells are cell links from the master (246 rows). `scripts/sync-loandepot.js` creates the link for new rows.
 - Automation on the Loan Depot sheet: "Needs Review ticked" emails corp.groups@; "Approved ticked" emails usa@ (usa@ shared as Viewer).
-- Not confirmed yet: whether a tick arriving through the link fires the Needs Review email. If not, add the same rule on the master for Group ID 1OEGLOA.
+- Confirmed 2026-12-30: a tick on the master flows through the link and the Needs Review email reaches corp.groups@. Approved email not tested yet.
 - Approved, Date Approved and Client Notes still flow Loan Depot -> master. The hourly refresh stays off until the SMARTSHEET_API_TOKEN repo secret exists.
