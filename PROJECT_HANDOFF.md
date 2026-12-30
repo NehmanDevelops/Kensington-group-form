@@ -340,3 +340,9 @@ Single page, content in the `CONFIG` block at the top of `index.html`; [TO CONFI
 - **Done:** 246 travellers copied from the ENVOY Traveller MasterSheet (8780932377956228). LD.`Row ID` = the master's Smartsheet row id (the master Row ID column is empty). Master cells Client Notes / Approved / Date Approved are Smartsheet **cell links** into the LD sheet (so they are read-only on the master; edit them on LD).
 - **Refresh:** `scripts/sync-loandepot.js`, run by `.github/workflows/loandepot-sync.yml` (hourly 12:15-22:15 UTC on weekdays, plus manual dispatch with a dry-run input). It adds new `1OEGLOA*` travellers, updates changed values in the copied columns, and links the 3 columns for new rows. Needs repo secret `SMARTSHEET_API_TOKEN` (job is skipped while it is missing). `1OEGLOAFEB26DEN2` (old wrong-year id, 1 row) is excluded on purpose.
 - **Caveats:** values typed into LD's copied columns are overwritten by the next refresh; rows deleted on the master stay on LD (warning in the run log).
+
+## Session log 2026-12-30 (Nehman): Loan Depot Needs Review and approval emails
+- Needs Review is now ticked on the Traveller master only; the Loan Depot sheet's cells are cell links from the master (246 rows). `scripts/sync-loandepot.js` creates the link for new rows.
+- Automation on the Loan Depot sheet: "Needs Review ticked" emails corp.groups@; "Approved ticked" emails usa@ (usa@ shared as Viewer).
+- Not confirmed yet: whether a tick arriving through the link fires the Needs Review email. If not, add the same rule on the master for Group ID 1OEGLOA.
+- Approved, Date Approved and Client Notes still flow Loan Depot -> master. The hourly refresh stays off until the SMARTSHEET_API_TOKEN repo secret exists.

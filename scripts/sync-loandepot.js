@@ -6,6 +6,7 @@
 //  - master -> LD : new travellers are added; changed values are updated in the copied columns.
 //  - LD -> master : Client Notes, Approved and Date Approved are Smartsheet cell links (LD is the source),
 //                   so they are never written here. New rows get their 3 links created.
+//  - master -> LD : Needs Review is a cell link (the master is the source; agents tick it there).
 //  - LD.Row ID holds the master's Smartsheet row id (the master's own Row ID column is empty).
 //  - Rows deleted on the master are left on LD and only reported.
 //
@@ -19,9 +20,8 @@ const LD = 2203845670424452;
 const PREFIX = '1OEGLOA';
 const EXCLUDE_GROUPS = new Set(['1OEGLOAFEB26DEN2']); // old wrong-year id, Vera named only the FEB27 groups
 const LINKED = ['Client Notes', 'Approved', 'Date Approved']; // LD -> master, never written by this script
-// Needs Review is ticked on the Loan Depot sheet itself (it triggers the approval email), so it is never copied from the master.
-const LD_OWNED = ['Needs Review'];
-const SKIP = new Set(['Row ID', ...LINKED, ...LD_OWNED]);
+const MASTER_LINKED = ['Needs Review']; // master -> LD cell link (changed 2026-12-30, Vera: agents only use the master)
+const SKIP = new Set(['Row ID', ...LINKED, ...MASTER_LINKED]);
 
 if (!TOKEN) { console.error('SMARTSHEET_API_TOKEN is not set'); process.exit(1); }
 
@@ -78,7 +78,7 @@ const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) 
     if (g.toUpperCase().startsWith(PREFIX) && !EXCLUDE_GROUPS.has(g)) wanted.push(r);
   }
 
-  const toAdd = [], toUpdate = [], toLink = [];
+  const toAdd = [], toUpdate = [], toLink = [], toLinkLd = [];
   let changedCells = 0;
   for (const r of wanted) {
     const tc = {}; r.cells.forEach(c => { tc[tTitle[c.columnId]] = c; });
@@ -90,6 +90,8 @@ const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) 
       continue;
     }
     const lc = {}; lr.cells.forEach(c => { lc[lTitle[c.columnId]] = c; });
+    const unlinkedLd = MASTER_LINKED.filter(t => !(lc[t] && lc[t].linkInFromCell));
+    if (unlinkedLd.length) toLinkLd.push({ masterId: r.id, ldRowId: lr.id, titles: unlinkedLd });
     const diff = copyCols.filter(t => norm(tc[t]) !== norm(lc[t])).map(t => toCell(lId[t], tc[t]));
     if (diff.length) { toUpdate.push({ id: lr.id, cells: diff }); changedCells += diff.length; }
     const unlinked = LINKED.filter(t => !(tc[t] && tc[t].linkInFromCell));
@@ -99,7 +101,7 @@ const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) 
   const orphans = [...ldByMaster.keys()].filter(k => !wantedIds.has(k));
 
   console.log(`master rows in scope: ${wanted.length}; on Loan Depot sheet: ${ldByMaster.size}`);
-  console.log(`new rows to add: ${toAdd.length}; rows to update: ${toUpdate.length} (${changedCells} cells); rows missing links: ${toLink.length}; on LD but no longer on master: ${orphans.length}`);
+  console.log(`new rows to add: ${toAdd.length}; rows to update: ${toUpdate.length} (${changedCells} cells); rows missing links: ${toLink.length} to master, ${toLinkLd.length} to Loan Depot; on LD but no longer on master: ${orphans.length}`);
   if (DRY) { console.log('DRY_RUN=1: nothing written'); return; }
 
   for (const b of chunks(toUpdate, 100)) await api('PUT', `/sheets/${LD}/rows`, b);
@@ -109,7 +111,16 @@ const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) 
     const res = await api('POST', `/sheets/${LD}/rows`, b.map(x => x.row));
     added = added.concat(res.result.map((r, i) => ({ masterId: b[i].masterId, ldRowId: r.id })));
   }
-  for (const a of added) toLink.push({ masterId: a.masterId, ldRowId: a.ldRowId, titles: LINKED });
+  for (const a of added) {
+    toLink.push({ masterId: a.masterId, ldRowId: a.ldRowId, titles: LINKED });
+    toLinkLd.push({ masterId: a.masterId, ldRowId: a.ldRowId, titles: MASTER_LINKED });
+  }
+
+  const ldLinkBody = toLinkLd.map(l => ({
+    id: l.ldRowId,
+    cells: l.titles.map(t => ({ columnId: lId[t], value: null, linkInFromCell: { sheetId: TRAV, rowId: l.masterId, columnId: tId[t] } })),
+  }));
+  for (const b of chunks(ldLinkBody, 50)) await api('PUT', `/sheets/${LD}/rows`, b);
 
   const linkBody = toLink.map(l => ({
     id: l.masterId,
