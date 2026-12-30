@@ -347,3 +347,4 @@ Single page, content in the `CONFIG` block at the top of `index.html`; [TO CONFI
 - Confirmed 2026-12-30: a tick on the master flows through the link and the Needs Review email reaches corp.groups@. Approved email not tested yet.
 - Approved, Date Approved and Client Notes still flow Loan Depot -> master. The hourly refresh stays off until the SMARTSHEET_API_TOKEN repo secret exists.
 - 2026-12-30: at Vera's request, the Needs Review email now goes to krevetta@loandepot.com, traveldesk@loandepot.com and corp.groups@. It carries the message plus Group ID and name only. The sheet is shared with krevetta@ (Editor) and traveldesk@ (Viewer), so Loan Depot can see every column on it, Agent Notes included. Not yet tested with the client addresses.
+- 2026-12-30: Vera asked to stop receiving the copy, so corp.groups@ was removed from the Needs Review email. Recipients are now krevetta@ and traveldesk@loandepot.com only. Send confirmed working with a master tick.
